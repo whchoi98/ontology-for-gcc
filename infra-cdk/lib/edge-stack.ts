@@ -9,10 +9,13 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { Construct } from 'constructs';
+import { ORIGIN_VERIFY_HEADER, originVerifySecretValue } from './compute-stack';
 
 export interface EdgeStackProps extends cdk.StackProps {
   alb: elbv2.IApplicationLoadBalancer;
   domainName?: string;  // optional — first deploy without
+  /** Origin verify 시크릿 이름. 이 스택 리전 (us-east-1) 에서 resolve. 미지정 시 context → 기본값. */
+  originVerifySecretName?: string;
 }
 
 export class EdgeStack extends cdk.Stack {
@@ -68,13 +71,18 @@ export class EdgeStack extends cdk.Stack {
     // ── CloudFront ────────────────────────────────────────────────
     // CF → Public ALB (with Prefix List SG): ALB 는 internetFacing 이지만 SG
     // 에서 CloudFront managed prefix list 만 ingress 허용 → 외부 직접 접근 불가.
-    // 추가로 X-Origin-Auth-Token (Secrets Manager 발급) 을 모든 origin request
-    // 에 첨부 — ALB target group 에서 token 검증.
+    // 추가로 모든 origin request 에 X-Origin-Verify 헤더를 첨부하고, ALB listener 가
+    // 이 헤더가 일치할 때만 forward (아니면 403). 헤더를 빼면 ALB 가 전부 403 → outage.
+    // dynamic reference 는 *이 스택 리전 (us-east-1)* 에서 이름으로 resolve 되므로
+    // us-east-1 에 같은 이름의 시크릿 (ap-northeast-2 원본의 replica) 이 있어야 한다.
     this.distribution = new cf.Distribution(this, 'Dist', {
       defaultBehavior: {
         origin: new origins.LoadBalancerV2Origin(props.alb, {
           protocolPolicy: cf.OriginProtocolPolicy.HTTP_ONLY,
           httpPort: 80,
+          customHeaders: {
+            [ORIGIN_VERIFY_HEADER]: originVerifySecretValue(this, props.originVerifySecretName),
+          },
         }),
         viewerProtocolPolicy: cf.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         // POST/PUT/DELETE/OPTIONS/PATCH 허용 — 14 시나리오 API가 POST 사용.

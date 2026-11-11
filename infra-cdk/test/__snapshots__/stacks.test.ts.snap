@@ -231,10 +231,12 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
       "Properties": {
         "DefaultActions": [
           {
-            "TargetGroupArn": {
-              "Ref": "AlbHttpWebTargetsGroup28DAD88B",
+            "FixedResponseConfig": {
+              "ContentType": "text/plain",
+              "MessageBody": "Forbidden",
+              "StatusCode": "403",
             },
-            "Type": "forward",
+            "Type": "fixed-response",
           },
         ],
         "LoadBalancerArn": {
@@ -284,6 +286,15 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               ],
             },
           },
+          {
+            "Field": "http-header",
+            "HttpHeaderConfig": {
+              "HttpHeaderName": "X-Origin-Verify",
+              "Values": [
+                "{{resolve:secretsmanager:ontology-gcc/dev/cloudfront-origin-verify:SecretString:::}}",
+              ],
+            },
+          },
         ],
         "ListenerArn": {
           "Ref": "AlbHttp7966E42E",
@@ -311,13 +322,33 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
       },
       "Type": "AWS::ElasticLoadBalancingV2::TargetGroup",
     },
-    "ApiRepoEFA7BA97": {
-      "DeletionPolicy": "Retain",
+    "AlbHttpWebTargetsRule59336C04": {
       "Properties": {
-        "RepositoryName": "ontology-gcc-dev-api",
+        "Actions": [
+          {
+            "TargetGroupArn": {
+              "Ref": "AlbHttpWebTargetsGroup28DAD88B",
+            },
+            "Type": "forward",
+          },
+        ],
+        "Conditions": [
+          {
+            "Field": "http-header",
+            "HttpHeaderConfig": {
+              "HttpHeaderName": "X-Origin-Verify",
+              "Values": [
+                "{{resolve:secretsmanager:ontology-gcc/dev/cloudfront-origin-verify:SecretString:::}}",
+              ],
+            },
+          },
+        ],
+        "ListenerArn": {
+          "Ref": "AlbHttp7966E42E",
+        },
+        "Priority": 100,
       },
-      "Type": "AWS::ECR::Repository",
-      "UpdateReplacePolicy": "Retain",
+      "Type": "AWS::ElasticLoadBalancingV2::ListenerRule",
     },
     "ApiServiceC9037CF0": {
       "DependsOn": [
@@ -443,7 +474,7 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               },
               {
                 "Name": "DEMO_PUBLIC_MODE",
-                "Value": "false",
+                "Value": "true",
               },
             ],
             "Essential": true,
@@ -451,48 +482,11 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               "Fn::Join": [
                 "",
                 [
-                  {
-                    "Fn::Select": [
-                      4,
-                      {
-                        "Fn::Split": [
-                          ":",
-                          {
-                            "Fn::GetAtt": [
-                              "ApiRepoEFA7BA97",
-                              "Arn",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                  ".dkr.ecr.",
-                  {
-                    "Fn::Select": [
-                      3,
-                      {
-                        "Fn::Split": [
-                          ":",
-                          {
-                            "Fn::GetAtt": [
-                              "ApiRepoEFA7BA97",
-                              "Arn",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                  ".",
+                  "111122223333.dkr.ecr.ap-northeast-2.",
                   {
                     "Ref": "AWS::URLSuffix",
                   },
-                  "/",
-                  {
-                    "Ref": "ApiRepoEFA7BA97",
-                  },
-                  ":latest",
+                  "/ontology-gcc-dev-api:latest",
                 ],
               ],
             },
@@ -578,9 +572,15 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               ],
               "Effect": "Allow",
               "Resource": {
-                "Fn::GetAtt": [
-                  "ApiRepoEFA7BA97",
-                  "Arn",
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":ecr:ap-northeast-2:111122223333:repository/ontology-gcc-dev-api",
+                  ],
                 ],
               },
             },
@@ -771,20 +771,6 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
           ],
           "Version": "2012-10-17",
         },
-        "ManagedPolicyArns": [
-          {
-            "Fn::Join": [
-              "",
-              [
-                "arn:",
-                {
-                  "Ref": "AWS::Partition",
-                },
-                ":iam::aws:policy/NeptuneFullAccess",
-              ],
-            ],
-          },
-        ],
       },
       "Type": "AWS::IAM::Role",
     },
@@ -794,14 +780,42 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
           "Statement": [
             {
               "Action": [
-                "bedrock:InvokeModel",
-                "bedrock:Converse",
-                "bedrock:Retrieve",
-                "bedrock:ApplyGuardrail",
-                "aoss:APIAccessAll",
+                "neptune-db:connect",
+                "neptune-db:ReadDataViaQuery",
+                "neptune-db:WriteDataViaQuery",
+                "neptune-db:DeleteDataViaQuery",
+                "neptune-db:GetEngineStatus",
+                "neptune-db:GetQueryStatus",
               ],
               "Effect": "Allow",
-              "Resource": "*",
+              "Resource": "arn:aws:neptune-db:ap-northeast-2:111122223333:*/*",
+            },
+            {
+              "Action": [
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream",
+                "bedrock:Converse",
+                "bedrock:ConverseStream",
+                "bedrock:Retrieve",
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:bedrock:ap-northeast-2:111122223333:inference-profile/global.*",
+                "arn:aws:bedrock:*:111122223333:inference-profile/global.*",
+                "arn:aws:bedrock:*::foundation-model/anthropic.claude-*",
+                "arn:aws:bedrock:*::foundation-model/cohere.embed-*",
+                "arn:aws:bedrock:*::foundation-model/cohere.rerank-*",
+              ],
+            },
+            {
+              "Action": "bedrock:ApplyGuardrail",
+              "Effect": "Allow",
+              "Resource": "arn:aws:bedrock:ap-northeast-2:111122223333:guardrail/*",
+            },
+            {
+              "Action": "aoss:APIAccessAll",
+              "Effect": "Allow",
+              "Resource": "arn:aws:aoss:ap-northeast-2:111122223333:collection/*",
             },
             {
               "Action": [
@@ -918,20 +932,9 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
       },
       "Type": "AWS::IAM::Policy",
     },
-    "WebRepo9D56C0A3": {
-      "DeletionPolicy": "Retain",
-      "Properties": {
-        "RepositoryName": "ontology-gcc-dev-web",
-      },
-      "Type": "AWS::ECR::Repository",
-      "UpdateReplacePolicy": "Retain",
-    },
     "WebService7F8A1763": {
       "DependsOn": [
-        "AlbHttpApiTargetsGroupF03D1176",
-        "AlbHttpApiTargetsRule0B11721D",
-        "AlbHttp7966E42E",
-        "AlbHttpWebTargetsGroup28DAD88B",
+        "AlbHttpWebTargetsRule59336C04",
         "WebTaskTaskRole6A095794",
       ],
       "Properties": {
@@ -996,48 +999,11 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               "Fn::Join": [
                 "",
                 [
-                  {
-                    "Fn::Select": [
-                      4,
-                      {
-                        "Fn::Split": [
-                          ":",
-                          {
-                            "Fn::GetAtt": [
-                              "WebRepo9D56C0A3",
-                              "Arn",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                  ".dkr.ecr.",
-                  {
-                    "Fn::Select": [
-                      3,
-                      {
-                        "Fn::Split": [
-                          ":",
-                          {
-                            "Fn::GetAtt": [
-                              "WebRepo9D56C0A3",
-                              "Arn",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                  ".",
+                  "111122223333.dkr.ecr.ap-northeast-2.",
                   {
                     "Ref": "AWS::URLSuffix",
                   },
-                  "/",
-                  {
-                    "Ref": "WebRepo9D56C0A3",
-                  },
-                  ":latest",
+                  "/ontology-gcc-dev-web:latest",
                 ],
               ],
             },
@@ -1115,9 +1081,15 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               ],
               "Effect": "Allow",
               "Resource": {
-                "Fn::GetAtt": [
-                  "WebRepo9D56C0A3",
-                  "Arn",
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":ecr:ap-northeast-2:111122223333:repository/ontology-gcc-dev-web",
+                  ],
                 ],
               },
             },
@@ -1606,7 +1578,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       "Properties": {
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-111122223333-us-east-1",
-          "S3Key": "d80ca774627f5607304fe83e426de2466592cbbf760e8e6194ba746c1f9c3053.zip",
+          "S3Key": "e2c108b732dc483874e51ef6f6115edad351f1adf3cbc256d167df71d0721d92.zip",
         },
         "Handler": "index.handler",
         "Role": {
@@ -1619,7 +1591,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Function",
     },
-    "AuthEdgeFnCurrentVersion8E5C4AC2299b247f40f45a05b72e7a96f0aa15b1": {
+    "AuthEdgeFnCurrentVersion8E5C4AC2f5c63cbd2ab5b25e26269ced41098596": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -1746,13 +1718,22 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       "Properties": {
         "DistributionConfig": {
           "DefaultCacheBehavior": {
+            "AllowedMethods": [
+              "GET",
+              "HEAD",
+              "OPTIONS",
+              "PUT",
+              "PATCH",
+              "POST",
+              "DELETE",
+            ],
             "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
             "Compress": true,
             "LambdaFunctionAssociations": [
               {
                 "EventType": "viewer-request",
                 "LambdaFunctionARN": {
-                  "Ref": "AuthEdgeFnCurrentVersion8E5C4AC2299b247f40f45a05b72e7a96f0aa15b1",
+                  "Ref": "AuthEdgeFnCurrentVersion8E5C4AC2f5c63cbd2ab5b25e26269ced41098596",
                 },
               },
             ],
@@ -1766,6 +1747,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
           "Origins": [
             {
               "CustomOriginConfig": {
+                "HTTPPort": 80,
                 "OriginProtocolPolicy": "http-only",
                 "OriginSSLProtocols": [
                   "TLSv1.2",
@@ -1778,6 +1760,12 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
                 ],
               },
               "Id": "tedgeDistOrigin1C3262E61",
+              "OriginCustomHeaders": [
+                {
+                  "HeaderName": "X-Origin-Verify",
+                  "HeaderValue": "{{resolve:secretsmanager:ontology-gcc/dev/cloudfront-origin-verify:SecretString:::}}",
+                },
+              ],
             },
           ],
           "PriceClass": "PriceClass_200",

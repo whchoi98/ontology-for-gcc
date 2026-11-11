@@ -9,6 +9,31 @@ import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as secrets from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
 
+// ── CloudFront → ALB origin verify (2026-11-11 live hardening 을 IaC 로 backport) ──
+// CloudFront origin 이 X-Origin-Verify 헤더를 보내고 ALB listener 는 이 헤더가 일치할
+// 때만 forward 한다. 헤더가 없으면 default 403 → ALB DNS 직접 호출 차단 (SG prefix list 위
+// 2 번째 방어선). 소스가 live 와 어긋나면 redeploy 시 CF 헤더가 빠져 outage 가 나거나
+// listener 가 되돌려져 보안 회귀가 생긴다.
+export const ORIGIN_VERIFY_HEADER = 'X-Origin-Verify';
+export const DEFAULT_ORIGIN_VERIFY_SECRET_NAME = 'ontology-gcc/dev/cloudfront-origin-verify';
+
+/**
+ * Origin verify 시크릿 값을 CloudFormation dynamic reference 로 반환한다.
+ * 스택마다 *자기 리전* 에서 이름으로 따로 resolve 한다. cross-stack export 로 넘기지
+ * 않으므로 값이 SSM 파라미터·Output 에 평문으로 남지 않는다.
+ * 이름 우선순위: prop → `-c originVerifySecretName=` → 기본값.
+ */
+export function originVerifySecretValue(scope: Construct, secretName?: string): string {
+  const name = secretName
+    ?? (scope.node.tryGetContext('originVerifySecretName') as string | undefined)
+    ?? DEFAULT_ORIGIN_VERIFY_SECRET_NAME;
+  // Secret.fromSecretNameV2(...).secretValue 를 쓰지 않는다: partial ARN 으로 렌더링되는데,
+  // 이름이 '-' + 6자 ("-verify") 로 끝나면 Secrets Manager 가 이를 랜덤 suffix 로 오인해 못 찾을
+  // 수 있다 (Secrets Manager troubleshooting 문서 — 전체 ARN 또는 이름 사용 권장).
+  // → {{resolve:secretsmanager:<name>:SecretString:::}} (이름 기반) 으로 렌더링.
+  return cdk.SecretValue.secretsManager(name).unsafeUnwrap();
+}
+
 export interface ComputeStackProps extends cdk.StackProps {
   vpc: ec2.IVpc;
   albSg: ec2.SecurityGroup;
@@ -21,6 +46,8 @@ export interface ComputeStackProps extends cdk.StackProps {
   bedrockKbId: string;
   bedrockGuardrailId: string;
   agentCoreMemoryId: string;
+  /** Origin verify 시크릿 이름 (ap-northeast-2). 미지정 시 context → 기본값. */
+  originVerifySecretName?: string;
 }
 
 export class ComputeStack extends cdk.Stack {
@@ -189,21 +216,35 @@ export class ComputeStack extends cdk.Stack {
       securityGroup: props.albSg,
       vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
     });
-    const listener = this.alb.addListener('Http', { port: 80, open: false });
+    // X-Origin-Verify 가 없거나 틀리면 default action 이 403 을 돌려준다 (상단 ORIGIN_VERIFY_HEADER 주석).
+    // construct ID ('Http', 'ApiTargets', 'WebTargets') 는 유지 → Listener·TargetGroup logical ID 불변.
+    const listener = this.alb.addListener('Http', {
+      port: 80,
+      open: false,
+      defaultAction: elbv2.ListenerAction.fixedResponse(403, { contentType: 'text/plain', messageBody: 'Forbidden' }),
+    });
+    const fromCloudFront = elbv2.ListenerCondition.httpHeader(
+      ORIGIN_VERIFY_HEADER,
+      [originVerifySecretValue(this, props.originVerifySecretName)],
+    );
 
     listener.addTargets('ApiTargets', {
       port: 8000,
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [apiService],
       healthCheck: { path: '/healthz', healthyHttpCodes: '200' },
-      conditions: [elbv2.ListenerCondition.pathPatterns(['/api/*', '/healthz'])],
+      conditions: [elbv2.ListenerCondition.pathPatterns(['/api/*', '/healthz']), fromCloudFront],
       priority: 10,
     });
+    // Web 은 default forward 대신 priority 100 rule. 50000 은 live 의 out-of-band rule 이
+    // 쓰고 있어 PriorityInUse 가 나므로 피한다 (배포 후 50000 rule 은 중복이라 수동 삭제 가능).
     listener.addTargets('WebTargets', {
       port: 3000,
       protocol: elbv2.ApplicationProtocol.HTTP,
       targets: [webService],
       healthCheck: { path: '/', healthyHttpCodes: '200,307' },
+      conditions: [fromCloudFront],
+      priority: 100,
     });
 
     this.apiServiceArn = apiService.serviceArn;

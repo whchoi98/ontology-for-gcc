@@ -29,6 +29,7 @@ export AWS_ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output te
      -t $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api:latest .
 
    docker build --platform linux/arm64 -f web/Dockerfile \
+     --build-arg NEXT_PUBLIC_APP_VERSION=$TAG \
      -t $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:$TAG \
      -t $AWS_ACCOUNT_ID.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:latest .
    ```

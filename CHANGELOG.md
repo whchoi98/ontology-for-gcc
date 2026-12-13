@@ -60,6 +60,8 @@ Applies to this repo what the sister demo `ontology-for-mfg` received on the sam
 - 페이지마다 한글 글꼴 subset 파일을 189개가량 preload하던 문제: IBM Plex Sans KR에 `preload: false`를 설정해 preload 링크가 2개가 되었고, 브라우저는 화면 글자에 필요한 subset만 받는다.
 - Object explorer lists 100 rows per class (was 30); weather sample questions ask only what the API computes; guided-tour and scenario descriptions match what each page does.
 - 객체 탐색 목록을 클래스당 100행으로 늘렸다(기존 30행). 날씨 예시 질문은 API가 계산하는 것만 묻고, 가이드 투어와 시나리오 설명을 각 페이지가 실제로 하는 일에 맞췄다.
+- **The web image shipped the host's `node_modules` and `.next`**: the build context is the repo root, so `web/.dockerignore` was never read and `COPY web/ .` overwrote the `npm ci` result. `web/Dockerfile.dockerignore` now limits the context to `web/` without the host install and build output (context 900MB+ to 14MB). The Dockerfile also takes `NEXT_PUBLIC_APP_VERSION` as a build argument, which the docs already told you to pass.
+- **웹 이미지에 호스트의 `node_modules`와 `.next`가 들어가던 문제**: 빌드 컨텍스트가 저장소 루트여서 `web/.dockerignore`가 읽히지 않았고, `COPY web/ .`이 `npm ci` 결과를 덮어썼다. `web/Dockerfile.dockerignore`가 컨텍스트를 호스트 설치물과 빌드 출력을 뺀 `web/`로 제한한다(컨텍스트 900MB 이상에서 14MB). 문서가 이미 넘기라고 적어 둔 `NEXT_PUBLIC_APP_VERSION` build argument도 Dockerfile이 받는다.
 
 ### Documentation
 - ADR-0023 (Claude Sonnet 5.5 + effort), ADR-0024 (web token system and shared run model).

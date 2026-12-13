@@ -131,6 +131,8 @@ docker build --platform linux/arm64 -f web/Dockerfile \
 
 ARM64 빌드가 필수다. ECS 서비스 `ontology-gcc-dev-web`은 `:latest`와 SHA 태그를 쓴다. 사이드바의 버전은 `NEXT_PUBLIC_APP_VERSION`이 있을 때만 표시한다.
 
+빌드 컨텍스트는 저장소 루트다. 무엇을 컨텍스트에서 뺄지는 `web/Dockerfile.dockerignore`가 정한다(`web/.dockerignore`는 루트 컨텍스트에서 읽히지 않아 삭제했다). 호스트의 `node_modules`와 `.next`는 이미지에 들어가지 않고, 이미지 안에서 `npm ci`와 `next build`를 실행한다.
+
 ## 새 시나리오 추가 (Auto-Sync Rules 발췌)
 
 1. `lib/scenarios.ts`에 한 줄 추가 — 사이드바, 홈, 가이드 투어가 여기서 읽는다.

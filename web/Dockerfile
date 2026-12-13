@@ -7,6 +7,10 @@ FROM --platform=linux/arm64 public.ecr.aws/docker/library/node:20-slim AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY web/ .
+# next build fixes NEXT_PUBLIC_* values into the bundle, so the version shown
+# in the sidebar is a build argument. Empty = no version shown.
+ARG NEXT_PUBLIC_APP_VERSION=""
+ENV NEXT_PUBLIC_APP_VERSION=$NEXT_PUBLIC_APP_VERSION
 RUN npm run build
 
 FROM --platform=linux/arm64 public.ecr.aws/docker/library/node:20-slim AS runtime

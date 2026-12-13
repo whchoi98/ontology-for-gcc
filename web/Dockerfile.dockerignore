@@ -1,0 +1,10 @@
+# The build context is the repo root (`docker build -f web/Dockerfile .`), so
+# web/.dockerignore is never read. BuildKit reads this file instead.
+# Only web/ goes into the image, without the host's install and build output:
+# the deps stage runs `npm ci` and the build stage runs `next build`.
+*
+!web
+web/node_modules
+web/.next
+web/tsconfig.tsbuildinfo
+web/*.md

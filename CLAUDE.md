@@ -36,7 +36,7 @@ A search · B chat (Cally) · C insights · D persona-match · E cluster · F lo
 | Frontend framework | Next.js 14 App Router (standalone output) + React 18 + Tailwind |
 | Graph DB | Amazon Neptune (openCypher endpoint) |
 | Search | OpenSearch Serverless (Nori BM25 + Cohere KNN, RRF fusion) |
-| Foundation models | Bedrock Sonnet 4.6 for chat/insights, Cohere embed-v4 for vectors, Cohere rerank-v3 |
+| Foundation models | Bedrock Claude Sonnet 5.5 for chat/insights (effort `low`, ADR-0023), Cohere embed-v4 for vectors, Cohere rerank-v3 |
 | Memory | AgentCore Memory (short-term session + long-term user namespaces) |
 | Sandbox | AgentCore Code Interpreter Firecracker microVM (matplotlib + NanumGothic) |
 | Maps | react-simple-maps + d3-geo + Korean sido GeoJSON (KOSTAT 행정구역코드) |
@@ -77,7 +77,7 @@ ontology-gcc/
 ├── web/                  Next.js 14 App Router frontend
 │   ├── app/              Routes for scenarios A-N + objects + ops + meta + cally + codegraph
 │   ├── components/       PersonaSwitch, GuidedTour, CytoscapeView, Sidebar
-│   └── lib/api-client.ts Typed REST + SSE client
+│   └── lib/              api-client.ts (REST + SSE), use-sse-run.ts / use-chat.ts (run model), mirrors of API registries (personas, ontology-meta, standards, input-limits)
 ├── infra-cdk/            AWS CDK v2 infrastructure (TypeScript)
 │   ├── bin/              Entry point — instantiates all stacks
 │   ├── lib/              network, data, compute, ai, edge, observability
@@ -93,7 +93,7 @@ ontology-gcc/
 ├── ontology/             classes/*.yaml (25), relations/edges.yaml (31), standards/opinet_codes.yaml,
 │                         mappings/raw_to_ontology.csv, schema.ttl (generated from data/schemas.py)
 ├── tests/                Pytest suite — smoke (router imports) + tests/api/ (httpx integration)
-├── docs/                 Architecture (KR/EN bilingual), api-reference, onboarding, data-pipeline, ADRs (decisions/0001-0022), runbooks (01 deploy / 02 domain / 03 incident / 04 secret / 05 data-reload / 06 object-explorer-edge-reload)
+├── docs/                 Architecture (KR/EN bilingual), api-reference, onboarding, data-pipeline, ADRs (decisions/0001-0024), runbooks (01 deploy / 02 domain / 03 incident / 04 secret / 05 data-reload / 06 object-explorer-edge-reload)
 ├── prompts/              Reusable LLM prompt 가이드 (sse-agent-design, cross-browser-popup-pattern)
 ├── scripts/              eval harness, codegraph labeling, scenario scaffolding, git hooks, KMA secret setup, object-edge probe
 ├── .claude/              Project harness — agents, skills, hooks, commands, settings
@@ -152,11 +152,13 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 - **SSE event vocabulary**: every streaming endpoint uses the same shape — `{"type": "phase|delta|log|final|result", "data": {...}}`. The web client `streamSSE<T>` helper consumes them generically.
 - **F-strings**: never escape quotes inside f-string expressions (`f"...{d[\"k\"]}..."` is a SyntaxError). Extract to a local variable first.
 - **Markdown rendering**: chat and insights answers go through `react-markdown` v10 + `remark-gfm` under `.chat-markdown` styles.
+- **Web design system**: one token system (`ink` ramp, one accent, `ok`/`warn`/`bad`) and component classes; scenario streams run through `useSseRun()`, chat through `useChat()`. Rules and the page template are in `web/CLAUDE.md` (ADR-0024). `tests/api/test_web_contract.py` ties the web's mirror files to the API registries.
 - **Agent tools**: TOOL_SPECS in `api/services/agent.py` is the single registration point. New tools (e.g. `nearest_stations`, `fuel_grade_lookup`, `weather_join`) get a JSON Schema entry and a `_dispatch_tool` branch. Tool calls auto-stream as `log` SSE events and persist into the `_TRACE_BUF` ring buffer.
 
 ### Models
 
-- All chat and insights Bedrock Converse calls use Sonnet 4.6 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-4-6`). Do not silently downgrade to Haiku Lite.
+- All chat and insights Bedrock Converse calls use Claude Sonnet 5.5 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`). Do not silently downgrade to Haiku.
+- Sonnet 5.5 rules, all encoded in `api/services/bedrock.py` (ADR-0023): no sampling parameters (`temperature` is rejected); thinking counts toward `maxTokens`, so budgets are large; depth is `GCC_SONNET_EFFORT` (default `low`, keeps the first token inside CloudFront's 30s origin read timeout); read text with `text_of()` / `stream_text()`, never `content[0]['text']`; in a tool loop append `StreamedMessage.content()` unchanged (reasoning blocks included); a turn can end with `refusal` or `max_tokens` — pass `stop_reason` on.
 - Reranker is Cohere `rerank-v3` via cross-region inference profile. Falls back to RRF order on any error.
 
 ### Infrastructure

@@ -38,7 +38,8 @@ bash scripts/setup.sh
 
 ```bash
 # Foundation models
-BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-4-6
+BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5
+GCC_SONNET_EFFORT=low
 BEDROCK_EMBED_MODEL_ID=cohere.embed-v4
 BEDROCK_RERANK_MODEL_ID=cohere.rerank-v3-5:0
 
@@ -125,7 +126,7 @@ aws ecs update-service \
 
 ## 8. 디버깅 팁
 
-- **Bedrock throttling** → `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-4-6` cross-region inference profile 확인.
+- **Bedrock throttling** → `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5` cross-region inference profile 확인.
 - **Neptune 연결 실패** → private subnet. 로컬에서 직접 못 닿음 → one-shot ECS 태스크.
 - **OpenSearch 401** → Serverless data access policy + IAM role chain 확인.
 - **CloudFront 403 / cookie invalid** → Lambda@Edge가 origin token 일치하는지 (Secrets Manager 키 회전 여부).

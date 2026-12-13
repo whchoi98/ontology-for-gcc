@@ -15,7 +15,7 @@ Focus on:
    - F-strings: never escape quotes inside `{}` expressions.
    - `boto_session().client(...)` — `session` is a factory, must be called.
    - Cognito `update-user-pool-client` is PUT semantics — full re-pass required.
-   - All Bedrock chat/insights calls must use Sonnet 4.6 (no Haiku Lite).
+   - All Bedrock chat/insights calls must use Claude Sonnet 5.5 through `api/services/bedrock.py` (no Haiku, no `temperature`, text read with `text_of()` — ADR-0023).
 
 2. **Security**:
    - Secret leakage to logs or responses.

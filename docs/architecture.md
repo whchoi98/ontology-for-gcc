@@ -9,7 +9,7 @@
 
 ### 시스템 개요
 
-`ontology-gcc` 는 GS Caltex M&M본부 고객 온톨로지 PoC. AWS Bedrock (Sonnet 4.6 + Cohere embed-v4 + rerank-v3) 와 AgentCore (Memory + Code Interpreter) 위에서 5 부서 페르소나가 25 클래스 / 14 시나리오의 고객·주유소·약관 지식 그래프를 의미 검색·대화형 에이전트·실시간 인사이트로 탐색합니다. 멀티 런타임 모노레포 (Python FastAPI + Next.js 14 + AWS CDK) 이며 VPC 는 자매 PoC `ontology-for-retail` 의 네트워크 스택에서 임포트됩니다.
+`ontology-gcc` 는 GS Caltex M&M본부 고객 온톨로지 PoC. AWS Bedrock (Sonnet 5.5 + Cohere embed-v4 + rerank-v3) 와 AgentCore (Memory + Code Interpreter) 위에서 5 부서 페르소나가 25 클래스 / 14 시나리오의 고객·주유소·약관 지식 그래프를 의미 검색·대화형 에이전트·실시간 인사이트로 탐색합니다. 멀티 런타임 모노레포 (Python FastAPI + Next.js 14 + AWS CDK) 이며 VPC 는 자매 PoC `ontology-for-retail` 의 네트워크 스택에서 임포트됩니다.
 
 ### 레이어별 컴포넌트
 
@@ -33,7 +33,7 @@
 #### Processing / AI
 | Component | 역할 |
 |-----------|------|
-| Bedrock Sonnet 4.6 | 챗 / 인사이트 / 캠페인 ROI 리포트. `global.anthropic.claude-sonnet-4-6` cross-region. |
+| Bedrock Sonnet 5.5 | 챗 / 인사이트 / 캠페인 ROI 리포트. `global.anthropic.claude-sonnet-5-5` cross-region. |
 | Bedrock Cohere embed-v4 | 1024-dim 벡터. OpenSearch KNN 입력. |
 | Bedrock Cohere rerank-v3 | 검색 결과 reranking. 실패 시 RRF 순서 fallback. |
 | AgentCore Memory | 단기 (세션) + 장기 (사용자 namespace). |
@@ -99,7 +99,7 @@
               ▼            ▼              ▼              ▼             ▼
    ┌──────────────┐ ┌────────────┐ ┌──────────────┐ ┌──────────┐ ┌────────────┐
    │  Bedrock     │ │ AgentCore  │ │  Neptune     │ │OpenSearch│ │ Cognito    │
-   │  Sonnet 4.6  │ │ Memory +   │ │  openCypher  │ │BM25 +    │ │ JWKS       │
+   │  Sonnet 5.5  │ │ Memory +   │ │  openCypher  │ │BM25 +    │ │ JWKS       │
    │  Cohere      │ │ CodeInterp │ │  25 클래스   │ │KNN + RRF │ │ verification│
    │  embed/rerank│ │ Firecracker│ │  ~3.2M edges │ │+ rerank  │ │            │
    └──────────────┘ └────────────┘ └──────┬───────┘ └──────────┘ └────────────┘
@@ -161,7 +161,7 @@
 
 ### System Overview
 
-`ontology-gcc` is a GS Caltex M&M Division customer ontology PoC. On top of AWS Bedrock (Sonnet 4.6 + Cohere embed-v4 + rerank-v3) and AgentCore (Memory + Code Interpreter), five departmental personas explore a 25-class / 14-scenario knowledge graph of customers, stations, and policies via semantic search, conversational agents, and live insights. It is a multi-runtime monorepo (Python FastAPI + Next.js 14 + AWS CDK); the VPC is imported from the sister PoC `ontology-for-retail` network stack.
+`ontology-gcc` is a GS Caltex M&M Division customer ontology PoC. On top of AWS Bedrock (Sonnet 5.5 + Cohere embed-v4 + rerank-v3) and AgentCore (Memory + Code Interpreter), five departmental personas explore a 25-class / 14-scenario knowledge graph of customers, stations, and policies via semantic search, conversational agents, and live insights. It is a multi-runtime monorepo (Python FastAPI + Next.js 14 + AWS CDK); the VPC is imported from the sister PoC `ontology-for-retail` network stack.
 
 ### Components by Layer
 
@@ -185,7 +185,7 @@
 #### Processing / AI
 | Component | Role |
 |-----------|------|
-| Bedrock Sonnet 4.6 | Chat / insights / campaign ROI reports. `global.anthropic.claude-sonnet-4-6` cross-region. |
+| Bedrock Sonnet 5.5 | Chat / insights / campaign ROI reports. `global.anthropic.claude-sonnet-5-5` cross-region. |
 | Bedrock Cohere embed-v4 | 1024-dim vectors feeding OpenSearch KNN. |
 | Bedrock Cohere rerank-v3 | Search result reranking. Falls back to RRF order on error. |
 | AgentCore Memory | Short-term (session) + long-term (user namespace). |
@@ -251,7 +251,7 @@
               ▼            ▼              ▼              ▼             ▼
    ┌──────────────┐ ┌────────────┐ ┌──────────────┐ ┌──────────┐ ┌────────────┐
    │  Bedrock     │ │ AgentCore  │ │  Neptune     │ │OpenSearch│ │ Cognito    │
-   │  Sonnet 4.6  │ │ Memory +   │ │  openCypher  │ │BM25 +    │ │ JWKS       │
+   │  Sonnet 5.5  │ │ Memory +   │ │  openCypher  │ │BM25 +    │ │ JWKS       │
    │  Cohere      │ │ CodeInterp │ │  25 classes  │ │KNN + RRF │ │ verification│
    │  embed/rerank│ │ Firecracker│ │  ~3.2M edges │ │+ rerank  │ │            │
    └──────────────┘ └────────────┘ └──────┬───────┘ └──────────┘ └────────────┘

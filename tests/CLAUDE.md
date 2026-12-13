@@ -23,6 +23,7 @@ tests/
 - **mock은 import-site에서**: `patch("api.routers.search.search.hybrid_search", ...)` (사용 위치). `patch("api.services.search.hybrid_search", ...)` (소스) 는 모듈 캐싱 이슈로 가끔 새는 경우가 있어 비권장.
 - **env 기본값은 `conftest.py`**: 운영의 fail-closed 기본값을 테스트에서 풀 때는 fixture 로만 풀고, 글로벌 mutation 금지.
 - **새 라우터 = `test_smoke.py` 한 줄 + `tests/api/test_<slug>.py`**: smoke 는 import + `/healthz` 류, 통합 은 실제 페이로드 1+.
+- **웹 미러 대조 = `tests/api/test_web_contract.py`**: `web/lib/`의 부서, 시나리오, 클래스, 표준 코드, 입력 길이, 도구 문구를 정규식으로 읽어 API 레지스트리와 비교한다. API 레지스트리나 웹 미러 파일을 고치면 이 테스트가 실패해 양쪽을 맞추게 한다.
 - **CDK 변경 = `infra-cdk/test/stacks.test.ts` 스냅샷**: snapshot 의도된 변경은 `npx jest -u`. 의도하지 않은 변경 = blocking.
 
 ## 실행

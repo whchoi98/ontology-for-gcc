@@ -1,189 +1,287 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Layers } from 'lucide-react';
-import { streamSSE } from '@/lib/api-client';
-import ChartImage from '@/components/ChartImage';
+
+// E — 고객 클러스터링. /cluster/stream reads customer features from Neptune,
+// runs KMeans with six clusters, asks the model for a name per cluster, draws
+// a scatter plot and writes a summary for the active department. With
+// `write_back` it also stores the names on the Cluster nodes and merges a
+// BELONGS_TO edge per customer — the only scenario form that writes to the
+// graph, so the checkbox says what it will change.
+//
+// Cluster i of the response is the node `cl-<i+1>`: names, centroids and the
+// chart's colour bar are all indexed from 0.
+//
+// A department change clears the result: the summary on screen was written
+// for the previous department.
+
+import { useCallback, useEffect, useState } from 'react';
 import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
+import ChartImage from '@/components/ChartImage';
+import { KpiStrip } from '@/components/KpiStrip';
 import InsightReport from '@/components/InsightReport';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
 import { useActivePersona } from '@/lib/persona-context';
-import type { Persona } from '@/lib/types';
+import { personaLabel } from '@/lib/personas';
+import { useSseRun } from '@/lib/use-sse-run';
 
-type ResultData = {
-  chart_png_b64?: string; labels?: string[]; summary?: string;
-  centroids?: number[][]; assignments?: { cust_id: string; cluster: number }[];
-};
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
-};
-type PhaseChip = { name: string; label: string; tone: string };
-
-const PHASE_TONES: Record<string, string> = {
-  fetching_features: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  loading_features:  'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  clustering:        'border-cyan-500/50    bg-cyan-500/15    text-cyan-200',
-  kmeans_running:    'border-cyan-500/50    bg-cyan-500/15    text-cyan-200',
-  labeling:          'border-blue-500/50    bg-blue-500/15    text-blue-200',
-  llm_labeling:      'border-blue-500/50    bg-blue-500/15    text-blue-200',
-  summary_streaming: 'border-orange-500/50  bg-orange-500/15  text-orange-200',
-  summary_done:      'border-orange-500/50  bg-orange-500/15  text-orange-200',
-  rendering_chart:   'border-amber-500/50   bg-amber-500/15   text-amber-200',
-  write_back:        'border-rose-500/50    bg-rose-500/15    text-rose-200',
+type StreamData = {
+  text?: string;
+  wrote_back?: boolean;
+  chart_png_b64?: string | null;
+  labels?: (string | null)[];
+  centroids?: (number | null)[][];
+  assignments?: { cust_id?: string | null; cluster?: number | null }[];
+  summary?: string;
 };
 
-function phaseMeta(name: string): PhaseChip {
-  const map: Record<string, string> = {
-    fetching_features: 'Customer feature 로드',
-    loading_features:  'Customer feature 로드',
-    clustering:        'sklearn KMeans 6 실행',
-    kmeans_running:    'sklearn KMeans 6 실행',
-    labeling:          'Sonnet 4.6 라벨링',
-    llm_labeling:      'Sonnet 4.6 라벨링',
-    summary_streaming: 'Sonnet 4.6 5섹션 인사이트',
-    summary_done:      '5섹션 인사이트 완성',
-    rendering_chart:   'matplotlib 차트',
-    write_back:        'Neptune Cluster write-back',
-  };
+type Cluster = { id: string; name: string; size: number; centroid: (number | null)[] };
+
+type Result = { clusters: Cluster[]; customers: number; chart: string };
+
+const EMPTY: Result = { clusters: [], customers: 0, chart: '' };
+
+/** The API clusters at most this many customers, in cust_id order
+ *  (`LIMIT 5000` in api/services/cluster_pipeline.py). */
+const CUSTOMER_LIMIT = 5000;
+
+// What a centroid's columns are. The API clusters on six standardised
+// features; its sandbox path uses the first three, unscaled.
+const FEATURES = ['거래 수', '총 매출', '고급휘발유 비중', 'VIP', '멤버십 등급', '시도 규모'];
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const int = (v: number) => v.toLocaleString('ko-KR');
+
+/** Folds the per-customer assignments into one row per cluster. */
+function toResult(d: StreamData): Result {
+  const sizes = new Map<number, number>();
+  for (const a of d.assignments ?? []) {
+    if (isNum(a?.cluster)) sizes.set(a.cluster, (sizes.get(a.cluster) ?? 0) + 1);
+  }
+  const count = Math.max(d.centroids?.length ?? 0, ...[...sizes.keys()].map((k) => k + 1));
+  const clusters = Array.from({ length: count }, (_, i) => ({
+    id: `cl-${i + 1}`,
+    name: (d.labels?.[i] ?? '').trim(),
+    size: sizes.get(i) ?? 0,
+    centroid: d.centroids?.[i] ?? [],
+  }));
   return {
-    name, label: map[name] ?? name,
-    tone: PHASE_TONES[name] ?? 'border-slate-500/50 bg-slate-500/15 text-slate-200',
+    clusters,
+    customers: d.assignments?.length ?? 0,
+    chart: typeof d.chart_png_b64 === 'string' ? d.chart_png_b64 : '',
   };
 }
 
 export default function ClusterPage() {
-  const { active, setActive } = useActivePersona();
-  const [chart, setChart] = useState<string | undefined>();
-  const [labels, setLabels] = useState<string[]>([]);
-  const [summary, setSummary] = useState<string>('');
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [wb, setWb] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [hasRun, setHasRun] = useState(false);
+  const { active } = useActivePersona();
+  const run = useSseRun();
+  const { reset } = run;
+  const [writeBack, setWriteBack] = useState(false);
+  const [result, setResult] = useState<Result>(EMPTY);
+  const [wroteBack, setWroteBack] = useState(false);
+  const [summary, setSummary] = useState('');
+
+  const clear = useCallback(() => {
+    setResult(EMPTY);
+    setWroteBack(false);
+    setSummary('');
+  }, []);
 
   useEffect(() => {
-    setChart(undefined); setLabels([]); setSummary(''); setPhases([]); setHasRun(false);
-  }, [active]);
+    clear();
+    reset();
+  }, [active, clear, reset]);
 
-  async function go() {
-    setLoading(true); setHasRun(true);
-    setChart(undefined); setLabels([]); setSummary(''); setPhases([]);
-    try {
-      for await (const ev of streamSSE<ResultData & { name?: string; text?: string; channel?: string }>(
-        '/api/cluster/stream',
-        { persona_id: active, write_back: wb },
-      )) {
-        const d = ev.data as { name?: string; text?: string; channel?: string } & ResultData;
-        if (ev.type === 'phase' && d.name) {
-          setPhases((p) => [...p, phaseMeta(d.name!)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          setSummary((s) => s + d.text);
+  function cluster() {
+    clear();
+    void run.start<StreamData>(
+      '/cluster/stream',
+      { persona_id: active, write_back: writeBack },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const text = ev.data.text;
+          setSummary((s) => s + text);
+        } else if (ev.type === 'log' && ev.data.wrote_back === true) {
+          setWroteBack(true);
         } else if (ev.type === 'result') {
-          if (d.chart_png_b64 !== undefined) setChart(d.chart_png_b64);
-          if (Array.isArray(d.labels)) setLabels(d.labels);
-          if (typeof d.summary === 'string') setSummary(d.summary);
+          setResult(toResult(ev.data));
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  const CLUSTER_COLORS = ['#60a5fa', '#34d399', '#fbbf24', '#f472b6', '#a78bfa', '#22d3ee'];
+  const { clusters, customers, chart } = result;
+  const filled = clusters.filter((c) => c.size > 0);
+  const bySize = [...filled].sort((a, b) => b.size - a.size);
+  const largest = bySize[0];
+  const smallest = bySize[bySize.length - 1];
+  const dims = clusters[0]?.centroid.length ?? 0;
+  // Six columns are z-scores, three are raw means; anything else is not
+  // something this page can name.
+  const features = dims === FEATURES.length ? FEATURES : dims === 3 ? FEATURES.slice(0, 3) : [];
+  const standardised = dims === FEATURES.length;
+  const share = (size: number) => (customers > 0 ? `${((size / customers) * 100).toFixed(1)}%` : '—');
+  const done = run.started && !run.running;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="E" title="고객 클러스터링"
-        tech="sklearn KMeans 6 → Sonnet 4.6 라벨링 → matplotlib 차트 → Neptune Cluster 노드 write-back" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">E. 고객 클러스터링 (K-Means 6 + LLM 라벨링)</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            Customer 노드의 KPI 속성 (RFM·유종 비중·앱 활성도)을 입력으로 sklearn KMeans 6 군집화하고,
-            <span className="text-accent-300 font-semibold"> Bedrock Sonnet 4.6</span>이 각 군집의 centroid 특성을 한국어 라벨로 명명합니다.
-            "Cluster 노드 write-back" 체크 시 결과를 Neptune에 저장.
-          </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="E"
+        title="고객 클러스터링"
+        tech="Neptune Customer × FuelTransaction 특징 · KMeans 군집 6개 · Bedrock 군집 이름과 요약 · matplotlib 산점도"
+      />
 
-        <div className="flex flex-wrap items-center gap-4 mb-4">
-          <label className="flex items-center gap-2 text-sm text-ink-200">
-            <input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)}
-              className="accent-accent-500" />
-            Cluster 노드에 결과 write-back
+      <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          고객의 거래 수, 총 매출, 고급휘발유 비중, VIP 여부, 멤버십 등급, 거주 시도로 고객을 여섯 군집으로
+          나누고 군집마다 이름을 붙입니다. 군집별 고객 수와 중심 값을 표로, 거래 수와 총 매출의 분포를
+          차트로 보여 줍니다.
+        </p>
+
+        <form
+          className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3"
+          onSubmit={(e) => { e.preventDefault(); cluster(); }}
+        >
+          <label className="flex min-h-9 items-center gap-2 text-sm text-ink-100">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-accent-500"
+              checked={writeBack}
+              onChange={(e) => setWriteBack(e.target.checked)}
+            />
+            결과를 그래프에 저장
           </label>
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <Layers className="w-4 h-4" /> {loading ? '클러스터링 중...' : '클러스터 생성'}
-          </button>
-        </div>
+          <RunButton running={run.running} onStop={run.stop} label="군집 생성" />
+        </form>
+        <p className="mt-2 text-xs text-ink-500">
+          저장을 켜면 Cluster 노드의 이름을 새 이름으로 바꾸고, 고객마다 군집으로 가는 BELONGS_TO 관계를 만듭니다
+        </p>
 
-        {(loading || phases.length > 0) && (
-          <div className="mb-5 p-4 rounded-lg border border-ink-700 bg-ink-900">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2 flex items-center gap-2">
-              <span className={`inline-block w-1.5 h-1.5 rounded-full bg-accent-500 ${loading ? 'animate-pulse' : ''}`} />
-              클러스터링 파이프라인 — {phases.length}단계 {loading ? '진행 중' : '완료'}
-            </div>
-            <ol className="flex flex-wrap gap-2">
-              {phases.map((p, i) => (
-                <li key={i} className={`flex items-center gap-1.5 text-[11px] font-mono px-2 py-1 rounded border ${p.tone}`}>
-                  <span className="text-[9px] opacity-60">{i + 1}.</span>
-                  <span className="font-semibold">{p.label}</span>
-                </li>
-              ))}
-              {loading && (
-                <li className="text-[11px] font-mono px-2 py-1 rounded border border-ink-600/30 bg-ink-800/50 text-ink-400 animate-pulse">
-                  다음 단계…
-                </li>
-              )}
-            </ol>
-          </div>
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {wroteBack && <p className="notice mt-4">군집 이름과 고객의 소속 군집을 그래프에 기록했습니다</p>}
+        {done && !run.error && !run.stopped && filled.length === 0 && (
+          <p className="notice mt-4">
+            군집을 만들지 못했습니다. 고객 특징을 읽지 못했거나 고객이 여섯 명보다 적습니다
+          </p>
         )}
 
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div>
-            <h2 className="text-sm font-semibold text-ink-100 mb-2">군집 산점도 (PCA 2D)</h2>
-            <ChartImage base64Png={chart} loading={loading} />
-          </div>
-          <div className="rounded-lg border border-ink-700 bg-ink-800 p-4">
-            <h2 className="text-sm font-semibold text-ink-100 mb-3">6 클러스터 라벨 (Sonnet 4.6)</h2>
-            {labels.length === 0 && (
-              <p className="text-sm text-ink-500 italic">
-                {loading ? '라벨 생성 중...' : '"클러스터 생성" 버튼을 눌러 시작'}
+        {filled.length > 0 && (
+          <>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  { label: '고객 수', value: `${int(customers)}명`, delta: '군집에 배정된 고객' },
+                  { label: '군집 수', value: `${filled.length}개`, delta: '고객이 한 명 이상인 군집' },
+                  {
+                    label: '가장 큰 군집',
+                    value: largest ? largest.id : '—',
+                    delta: largest ? `${int(largest.size)}명, 전체의 ${share(largest.size)}` : undefined,
+                  },
+                  {
+                    label: '가장 작은 군집',
+                    value: smallest ? smallest.id : '—',
+                    delta: smallest ? `${int(smallest.size)}명, 전체의 ${share(smallest.size)}` : undefined,
+                  },
+                ]}
+              />
+            </div>
+
+            <div className="card mt-4 overflow-x-auto">
+              <table className="table-plain">
+                <thead>
+                  <tr>
+                    <th>군집</th>
+                    <th>이름</th>
+                    <th className="text-right">고객 수</th>
+                    <th className="text-right">비중</th>
+                    {features.map((f) => <th key={f} className="text-right">{f}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {clusters.map((c) => (
+                    <tr key={c.id}>
+                      <td><span className="id-tag">{c.id}</span></td>
+                      <td>{c.name || '—'}</td>
+                      <td className="text-right font-mono text-xs">{int(c.size)}</td>
+                      <td>
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="h-1 w-16 shrink-0 overflow-hidden rounded-sm bg-ink-700" aria-hidden>
+                            <span
+                              className={`block h-full ${c === largest ? 'bg-accent-400' : 'bg-ink-500'}`}
+                              style={{ width: `${largest ? (c.size / largest.size) * 100 : 0}%` }}
+                            />
+                          </span>
+                          <span className="w-12 text-right font-mono text-xs">{share(c.size)}</span>
+                        </div>
+                      </td>
+                      {features.map((f, j) => {
+                        const v = c.centroid[j];
+                        if (!isNum(v)) return <td key={f} className="text-right font-mono text-xs">—</td>;
+                        if (!standardised) {
+                          return (
+                            <td key={f} className="text-right font-mono text-xs">
+                              {v.toLocaleString('ko-KR', { maximumFractionDigits: 2 })}
+                            </td>
+                          );
+                        }
+                        // A z-score: a cluster stands out on a feature from about one
+                        // standard deviation, so those are the bright ones.
+                        const far = Math.abs(v) >= 1;
+                        return (
+                          <td key={f} className={`text-right font-mono text-xs ${far ? 'text-ink-100' : 'text-ink-500'}`}>
+                            {v >= 0.005 ? '+' : ''}{Math.abs(v) < 0.005 ? '0.00' : v.toFixed(2)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {features.length > 0 && (
+              <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-500">
+                {standardised
+                  ? '특징 값은 표준화한 군집 중심입니다. 0이 군집화한 고객의 평균이고 1은 표준편차만큼 높다는 뜻입니다. 평균에서 표준편차 이상 벗어난 값을 밝게 표시했습니다'
+                  : '특징 값은 군집에 든 고객의 평균입니다'}
               </p>
             )}
-            <ul className="space-y-2">
-              {labels.map((l, i) => (
-                <li key={i} className="flex items-start gap-2 text-sm text-ink-200">
-                  <span className="text-[10px] font-mono px-1.5 py-1 rounded shrink-0"
-                    style={{ backgroundColor: `${CLUSTER_COLORS[i]}25`, border: `1px solid ${CLUSTER_COLORS[i]}55`, color: CLUSTER_COLORS[i] }}>
-                    cl-{i + 1}
-                  </span>
-                  <span className="font-semibold">{l}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-
-        {hasRun && (
-          <InsightReport title="고객 클러스터링" scenarioCode="E"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['real:Customer', 'real:FuelTransaction', 'sklearn:KMeans']}
-            summary={summary} loading={loading}
-            filenameBase={`cluster-${active}`} />
+            {customers >= CUSTOMER_LIMIT && (
+              <p className="mt-2 text-xs text-ink-500">
+                고객 번호 순으로 {int(CUSTOMER_LIMIT)}명까지 읽어 군집화합니다. 그래프의 고객 전체가 아닐 수 있습니다
+              </p>
+            )}
+          </>
         )}
 
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">고객 클러스터링</strong>은 Customer 노드의 feature 벡터 (R: 최근 거래, F: 빈도, M: 금액,
-            premium 비중, 앱 활성도 등)에 대해 sklearn KMeans 6 군집을 만들고, Sonnet 4.6에 centroid의 특성을 보내 한국어 라벨링합니다.
-            "충성 헤비유저", "가격민감 가족", "도시 가벼운 사용자", "디젤 비즈니스" 같은 라벨이 자동 생성됩니다.
-          </p>
-        </div>
+        {(run.running || chart) && (
+          <section className="mt-4" aria-labelledby="cluster-chart">
+            <h2 id="cluster-chart" className="label h-6">거래 수와 총 매출 산점도</h2>
+            <ChartImage base64Png={chart || undefined} alt="군집별 거래 수와 총 매출 산점도" loading={run.running} />
+            {chart && (
+              <p className="mt-2 text-xs text-ink-500">
+                점 하나가 고객 한 명이고 색이 군집입니다. 색 막대의 0번이 cl-1입니다
+              </p>
+            )}
+          </section>
+        )}
+
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="고객 클러스터링"
+              scenarioCode="E"
+              personaLabel={personaLabel(active)}
+              sources={['real:Customer', 'real:FuelTransaction']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`cluster-${active}`}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

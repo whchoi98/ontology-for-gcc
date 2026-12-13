@@ -1,220 +1,410 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { GitMerge } from 'lucide-react';
+
+// F — 룩어라이크 확장. /lookalike/stream embeds the seed ids, runs a KNN
+// search over the customer documents in OpenSearch, drops the seeds, reads
+// the profiles of the closest customers from Neptune and writes a summary for
+// the active department.
+//
+// What the response holds, and the copy follows it:
+// - `count` is every customer found; `expanded` is their ids in similarity
+//   order, cut off by the API; `expanded_profiles` covers only the first of
+//   those and comes back in no particular order, so the table re-ranks them.
+// - `top_pct` only sets the size the API asks OpenSearch for. The KNN search
+//   has its own cap, so a larger ratio does not always return more.
+//
+// A department change clears the result: the summary on screen was written
+// for the previous department.
+
+import { useCallback, useEffect, useState } from 'react';
 import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
+import { KpiStrip } from '@/components/KpiStrip';
 import InsightReport from '@/components/InsightReport';
-import PipelineChips, { phaseMeta, type PhaseChip } from '@/components/PipelineChips';
-import { streamSSE } from '@/lib/api-client';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
 import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel } from '@/lib/personas';
 import type { Persona } from '@/lib/types';
+import { useSseRun } from '@/lib/use-sse-run';
 
 type Profile = {
-  cust_id?: string; age?: number; gender?: string; sido?: string;
-  grade?: string; vip?: string; occupation?: string; depth?: string;
-};
-type LookalikeOut = {
-  count?: number; expanded?: string[]; error?: string;
-  expanded_profiles?: Profile[]; summary?: string;
+  cust_id?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  sido?: string | null;
+  grade?: string | null;
+  vip?: string | null;
+  /** `data_depth` of the customer: which cohort it belongs to. */
+  depth?: string | null;
 };
 
-function profileLabel(p: Profile): string {
-  const parts: string[] = [];
-  if (p.cust_id) parts.push(`고객-${p.cust_id}`);
-  const meta: string[] = [];
-  if (p.age) meta.push(`${p.age}세`);
-  if (p.gender) meta.push(p.gender === 'M' ? '남' : p.gender === 'F' ? '여' : p.gender);
-  if (p.sido) meta.push(p.sido);
-  if (p.grade) meta.push(p.grade);
-  if (p.vip === 'Y') meta.push('VIP');
-  return parts[0] + (meta.length ? ` (${meta.join(', ')})` : '');
+type StreamData = {
+  text?: string;
+  count?: number | null;
+  expanded?: (string | number)[];
+  expanded_profiles?: Profile[];
+  /** Set when the embedding or the search failed; the lists are then empty. */
+  error?: string;
+  summary?: string;
+};
+
+type Result = {
+  count: number | null;
+  /** Ids in similarity order. */
+  expanded: string[];
+  /** Profiles in similarity order, each with its rank. */
+  profiles: (Profile & { rank: number | null })[];
+  error: string;
+};
+
+const EMPTY: Result = { count: null, expanded: [], profiles: [], error: '' };
+
+/** `top_pct` choices, in percent. */
+const PERCENTS = Array.from({ length: 20 }, (_, i) => (i + 1) * 5);
+
+/** How many of the ids without a profile the page lists. */
+const REST_SHOWN = 150;
+
+type Sample = { seeds: string; percent: number; label: string };
+
+// The labels state attributes these customers have in the graph (cohort, age,
+// grade, 시도 and PLCC flag, read through /objects/customer/<id>).
+const SAMPLES: Record<Persona, Sample[]> = {
+  marketing: [
+    { seeds: '1,2,3', percent: 20, label: 'deep-history 코호트 3명' },
+    { seeds: '1,5,12', percent: 10, label: '20대 2명과 30대 1명' },
+    { seeds: '460,401,288', percent: 30, label: 'coupon-only 코호트 3명' },
+  ],
+  strategy: [
+    { seeds: '1,2,3,4,5', percent: 20, label: '20대부터 50대까지 5명' },
+    { seeds: '12,15,19', percent: 15, label: 'Black, Gold, Silver 등급 각 1명' },
+    { seeds: '460,471,342', percent: 25, label: '수도권에 사는 coupon-only 코호트 3명' },
+  ],
+  'data-ai': [
+    { seeds: '1,2,3', percent: 20, label: 'deep-history 코호트 3명' },
+    { seeds: '460,401,288', percent: 50, label: 'coupon-only 코호트 3명, 요청 크기 50%' },
+    { seeds: '1,12,460', percent: 10, label: '두 코호트를 섞은 3명' },
+  ],
+  crm: [
+    { seeds: '1,2,3', percent: 20, label: 'PLCC 보유 1명과 미보유 2명' },
+    { seeds: '5,12,19', percent: 15, label: 'Gold, Black, Silver 등급 각 1명' },
+    { seeds: '460,401,288', percent: 25, label: 'coupon-only 코호트 3명' },
+  ],
+  'retail-ops': [
+    { seeds: '1,2,3', percent: 20, label: '서울 2명과 경남 1명' },
+    { seeds: '460,401', percent: 30, label: '경기 1명과 경남 1명' },
+    { seeds: '1,15,19', percent: 20, label: '서울 1명과 부산 2명' },
+  ],
+};
+
+/** Ids as typed: commas, spaces or line breaks between them, duplicates dropped. */
+function parseIds(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
 }
-type Sample = { label: string; seeds: string; pct: number; persona: Persona };
 
-const SAMPLES: Sample[] = [
-  { persona: 'marketing',  seeds: '1,2,3',          pct: 0.2,  label: 'VIP Black 시드 → 상위 20%' },
-  { persona: 'marketing',  seeds: '1,5,12',         pct: 0.1,  label: '고급휘발유 충성 시드 → 상위 10%' },
-  { persona: 'marketing',  seeds: '460,401,288',    pct: 0.3,  label: 'coupon-only 시드 → 상위 30%' },
-  { persona: 'strategy',   seeds: '1,2,3,4,5',      pct: 0.2,  label: 'deep-history 5명 확장' },
-  { persona: 'strategy',   seeds: '12,15,19',       pct: 0.15, label: '20대 충성 확장' },
-  { persona: 'strategy',   seeds: '460,471,342',    pct: 0.25, label: 'coupon 사용자 확장' },
-  { persona: 'data-ai',    seeds: '1,2,3',          pct: 0.2,  label: 'KNN 임베딩 — 상위 20%' },
-  { persona: 'data-ai',    seeds: '460,401,288',    pct: 0.5,  label: '대규모 50% 임베딩 매칭' },
-  { persona: 'data-ai',    seeds: '1,12,460',       pct: 0.1,  label: '믹스 코호트 — 정밀 10%' },
-  { persona: 'crm',        seeds: '1,2,3',          pct: 0.2,  label: 'PLCC 보유 시드' },
-  { persona: 'crm',        seeds: '5,12,19',        pct: 0.15, label: 'Black 등급 시드' },
-  { persona: 'crm',        seeds: '460,401,288',    pct: 0.25, label: '쿠폰 적극 사용 시드' },
-  { persona: 'retail-ops', seeds: '1,2,3',          pct: 0.2,  label: '서울/경기 시드' },
-  { persona: 'retail-ops', seeds: '460,401',        pct: 0.3,  label: '광역 권역 30%' },
-  { persona: 'retail-ops', seeds: '1,15,19',        pct: 0.2,  label: '주요 거점 권역' },
-];
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-const PERSONA_TONE: Record<Persona, string> = {
-  marketing: 'border-blue-500/50 bg-blue-500/15 text-blue-200',
-  strategy: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  'data-ai': 'border-amber-500/50 bg-amber-500/15 text-amber-200',
-  crm: 'border-rose-500/50 bg-rose-500/15 text-rose-200',
-  'retail-ops': 'border-violet-500/50 bg-violet-500/15 text-violet-200',
-};
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
-};
+const int = (v: number | null | undefined) => (isNum(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+
+const GENDER: Record<string, string> = { M: '남', F: '여' };
+const YES_NO: Record<string, string> = { Y: '예', N: '아니오' };
+
+function toResult(d: StreamData): Result {
+  const expanded = Array.isArray(d.expanded) ? d.expanded.map(String) : [];
+  const position = new Map(expanded.map((id, i) => [id, i]));
+  const profiles = (d.expanded_profiles ?? [])
+    .map((p) => {
+      const at = p.cust_id ? position.get(String(p.cust_id)) : undefined;
+      return { ...p, rank: at === undefined ? null : at + 1 };
+    })
+    .sort((a, b) => (a.rank ?? expanded.length + 1) - (b.rank ?? expanded.length + 1));
+  return {
+    count: isNum(d.count) ? d.count : null,
+    expanded,
+    profiles,
+    error: typeof d.error === 'string' ? d.error : '',
+  };
+}
+
+/** Counts of one attribute over the profiles, largest first. */
+function tally(profiles: Profile[], pick: (p: Profile) => string | null): [string, number][] {
+  const counts = new Map<string, number>();
+  for (const p of profiles) {
+    const key = pick(p);
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/** One attribute as horizontal bars. The largest group carries the accent. */
+function Bars({ title, rows }: { title: string; rows: [string, number][] }) {
+  const max = Math.max(0, ...rows.map((r) => r[1]));
+  return (
+    <div className="card p-4">
+      <h3 className="label">{title}</h3>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-xs text-ink-500">값이 없습니다</p>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rows.map(([name, n]) => (
+            <li key={name} className="flex items-center gap-2">
+              <span className="w-14 shrink-0 truncate font-mono text-2xs text-ink-500">{name}</span>
+              <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-sm bg-ink-700" aria-hidden>
+                <span
+                  className={`block h-full ${n === max ? 'bg-accent-400' : 'bg-ink-500'}`}
+                  style={{ width: `${max > 0 ? (n / max) * 100 : 0}%` }}
+                />
+              </span>
+              <span className="w-10 shrink-0 text-right font-mono text-xs text-ink-100">{int(n)}명</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export default function LookalikePage() {
-  const { active, setActive } = useActivePersona();
+  const { active } = useActivePersona();
+  const run = useSseRun();
+  const { reset } = run;
   const [seeds, setSeeds] = useState('1,2,3');
-  const [pct, setPct] = useState(0.2);
-  const [out, setOut] = useState<LookalikeOut | null>(null);
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [percent, setPercent] = useState(20);
+  /** How many seeds the last run sent. */
+  const [seedCount, setSeedCount] = useState(0);
+  const [result, setResult] = useState<Result>(EMPTY);
+  const [summary, setSummary] = useState('');
 
-  useEffect(() => { setOut(null); setPhases([]); }, [active]);
+  const clear = useCallback(() => {
+    setResult(EMPTY);
+    setSummary('');
+  }, []);
 
-  async function go(s?: string, p?: number) {
-    const sd = s ?? seeds; const pp = p ?? pct;
-    setLoading(true); setOut(null); setPhases([]);
-    const acc: LookalikeOut = {};
-    try {
-      for await (const ev of streamSSE<{ name?: string; count?: number; len?: number; desc?: string;
-                                          text?: string; channel?: string } & LookalikeOut>(
-        '/api/lookalike/stream',
-        { seed_cust_ids: sd.split(',').map((x) => x.trim()).filter(Boolean),
-          top_pct: pp, persona_id: active },
-      )) {
-        const d = ev.data ?? {};
-        if (ev.type === 'phase' && d.name) {
-          setPhases((q) => [...q, phaseMeta(d.name!, d)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          acc.summary = (acc.summary ?? '') + d.text;
-          setOut({ ...acc });
+  useEffect(() => {
+    clear();
+    reset();
+  }, [active, clear, reset]);
+
+  function expand(text: string, pct: number) {
+    const seedIds = parseIds(text);
+    if (seedIds.length === 0) return;
+    clear();
+    setSeedCount(seedIds.length);
+    void run.start<StreamData>(
+      '/lookalike/stream',
+      { seed_cust_ids: seedIds, top_pct: pct / 100, persona_id: active },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const chunk = ev.data.text;
+          setSummary((s) => s + chunk);
         } else if (ev.type === 'result') {
-          Object.assign(acc, d);
-          setOut({ ...acc });
+          setResult(toResult(ev.data));
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  const filtered = SAMPLES.filter((s) => s.persona === active);
+  const { count, expanded, profiles, error } = result;
+  const profiled = new Set(profiles.map((p) => String(p.cust_id)));
+  const rest = expanded.filter((id) => !profiled.has(id));
+  const ages = tally(profiles, (p) => (isNum(p.age) && p.age > 0 ? `${Math.floor(p.age / 10) * 10}대` : null))
+    .sort((a, b) => a[0].localeCompare(b[0], 'ko-KR', { numeric: true }));
+  const grades = tally(profiles, (p) => p.grade ?? null);
+  const sidos = tally(profiles, (p) => p.sido ?? null).slice(0, 5);
+  const done = run.started && !run.running;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="F" title="룩어라이크 확장"
-        tech="Seed Customer 임베딩 → Cohere v4 KNN → 상위 N% 유사 고객 풀 (50K 합성 코호트)" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">F. 룩어라이크 확장</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            소수의 seed 고객 (cust_id 리스트)에서 Cohere v4 임베딩을 추출하고,
-            <span className="text-accent-300 font-semibold"> 50K 합성 룩어라이크 코호트</span>에서 KNN으로 가장 유사한
-            상위 N% 고객을 확장합니다. 캠페인 타겟팅을 seed 5명 → 1만명 규모로 확장하는 데 사용합니다.
-          </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <textarea className="w-full bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 mb-2 outline-none focus:border-accent-500"
-          rows={2} value={seeds} onChange={(e) => setSeeds(e.target.value)} placeholder="seed cust_id (쉼표 구분)" />
-        <div className="flex flex-wrap gap-3 items-center mb-4">
-          <label className="text-sm text-ink-300 flex items-center gap-2">
-            상위 비율
-            <input type="number" step="0.05" min="0.05" max="1" value={pct}
-              onChange={(e) => setPct(parseFloat(e.target.value))}
-              className="bg-ink-800 border border-ink-700 rounded-md px-2 py-1 w-24 text-ink-100 text-sm" />
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="F"
+        title="룩어라이크 확장"
+        tech="Bedrock 임베딩 · OpenSearch KNN (고객 문서) · Neptune 프로필 조회 · Bedrock 요약"
+      />
+
+      <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          시드 고객 번호를 임베딩해 고객 프로필 문서 가운데 가까운 것을 유사도 순으로 찾습니다.
+          유사도 상위 고객은 그래프에서 연령, 성별, 시도, 등급을 읽어 표와 분포로 보여 주고,
+          나머지는 고객 번호만 보여 줍니다.
+        </p>
+
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => { e.preventDefault(); expand(seeds, percent); }}
+        >
+          <label className="block min-w-0 flex-1 basis-80">
+            <span className="label mb-1 block">시드 고객 번호</span>
+            <textarea
+              className="field font-mono"
+              rows={2}
+              value={seeds}
+              onChange={(e) => setSeeds(e.target.value)}
+              placeholder="쉼표로 구분 (예: 1,2,3)"
+            />
           </label>
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <GitMerge className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-            {loading ? '확장 중...' : '확장 실행'}
-          </button>
-        </div>
-
-        <PipelineChips phases={phases} loading={loading} />
-
-        {!out && !loading && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">
-              {PERSONA_LABEL[active]} 부서 추천 — 클릭 즉시 확장
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {filtered.map((s, i) => (
-                <button key={i} type="button" disabled={loading}
-                  onClick={() => { setSeeds(s.seeds); setPct(s.pct); void go(s.seeds, s.pct); }}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-ink-700 bg-ink-900 hover:border-accent-500/60 hover:bg-ink-800 transition">
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${PERSONA_TONE[s.persona]}`}>
-                    {PERSONA_LABEL[s.persona]}
-                  </span>
-                  <span className="text-sm text-ink-200 leading-snug group-hover:text-accent-200">{s.label}</span>
-                </button>
+          <label className="block w-28">
+            <span className="label mb-1 block">상위 비율</span>
+            <select className="field" value={percent} onChange={(e) => setPercent(Number(e.target.value))}>
+              {PERCENTS.map((p) => (
+                <option key={p} value={p}>{p}%</option>
               ))}
-            </div>
+            </select>
+          </label>
+          <RunButton
+            running={run.running}
+            onStop={run.stop}
+            label="확장"
+            disabled={parseIds(seeds).length === 0}
+          />
+        </form>
+        <p className="mt-2 text-xs text-ink-500">
+          상위 비율은 검색에 요청하는 크기를 정합니다. 검색이 돌려주는 이웃 수가 그보다 적으면 비율을 높여도 결과가 같습니다
+        </p>
+
+        <div className="mt-4">
+          <h2 className="label mb-2">예시</h2>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {SAMPLES[active].map((s) => (
+              <button
+                key={`${s.seeds}-${s.percent}`}
+                type="button"
+                className="chip"
+                onClick={() => { setSeeds(s.seeds); setPercent(s.percent); expand(s.seeds, s.percent); }}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block">{s.label}</span>
+                  <span className="block truncate font-mono text-2xs text-ink-500">
+                    {s.seeds} · {s.percent}%
+                  </span>
+                </span>
+              </button>
+            ))}
           </div>
-        )}
-
-        {out && (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-ink-700 bg-ink-800 p-4">
-              <div className="text-2xl font-bold text-ink-50">
-                총 확장 <span className="text-accent-300">{out.count ?? 0}</span>명
-              </div>
-              {out.error && (
-                <div className="mt-3 text-xs font-mono text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded px-2 py-1.5">
-                  error: {out.error}
-                </div>
-              )}
-            </div>
-            {(out.expanded_profiles ?? []).length > 0 && (
-              <div className="rounded-lg border border-ink-700 bg-ink-800 overflow-hidden">
-                <h3 className="text-sm font-semibold text-ink-100 px-4 pt-3 pb-2">
-                  상위 {Math.min(50, (out.expanded_profiles ?? []).length)}명 프로필 (PoC 비식별 — cust_id + 핵심 속성)
-                </h3>
-                <ul className="divide-y divide-ink-700/50 max-h-[400px] overflow-y-auto">
-                  {(out.expanded_profiles ?? []).map((p, i) => (
-                    <li key={i} className="px-4 py-2 hover:bg-ink-700/30 transition flex items-center gap-2">
-                      <span className="text-[10px] font-mono text-ink-500 w-8">#{i + 1}</span>
-                      <span className="text-sm text-ink-100 flex-1">{profileLabel(p)}</span>
-                      {p.depth && (
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-900 border border-ink-700 text-ink-400">
-                          {p.depth}
-                        </span>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {(out.expanded ?? []).length > (out.expanded_profiles ?? []).length && (
-              <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
-                <div className="text-xs text-ink-400 mb-1">
-                  추가 확장 cust_id (프로필 미조회, 51-{Math.min(1000, (out.expanded ?? []).length)} 위):
-                </div>
-                <div className="font-mono text-[10px] text-ink-500 break-all max-h-24 overflow-y-auto leading-relaxed">
-                  {(out.expanded ?? []).slice(50, 200).join(', ')}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {(out || loading) && (
-          <InsightReport title="룩어라이크 확장" scenarioCode="F"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['real:Customer', 'synthetic:LookalikeCohort', 'OpenSearch:Cohere-v4-KNN']}
-            summary={out?.summary} loading={loading}
-            filenameBase={`lookalike-${active}`} />
-        )}
-
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">룩어라이크 확장</strong>은 캠페인 타겟팅의 핵심 패턴입니다. 소수 seed의 임베딩 평균을 중심으로
-            cosine similarity 상위 N%를 추출 — 작은 인사이트를 큰 모집단으로 일반화합니다. 50K 합성 코호트는
-            Plan 2에서 deep-history 33명 + coupon-only 484명 + sales-only 17명 + 재구성된 합성 룩어라이크로 구성됩니다.
-          </p>
         </div>
+
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {error && (
+          <p className="notice notice-bad mt-4">
+            유사도 검색을 끝내지 못했습니다{' '}
+            <span className="font-mono">{error.slice(0, 200)}</span>
+          </p>
+        )}
+        {done && !run.error && !run.stopped && !error && expanded.length === 0 && (
+          <p className="notice mt-4">가까운 고객을 찾지 못했습니다. 시드 고객 번호를 확인해 주세요</p>
+        )}
+
+        {expanded.length > 0 && (
+          <>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  {
+                    label: '찾은 고객',
+                    value: isNum(count) ? `${int(count)}명` : '—',
+                    delta: `시드 ${int(seedCount)}명을 뺀 수`,
+                  },
+                  {
+                    label: '번호를 받은 고객',
+                    value: `${int(expanded.length)}명`,
+                    delta: '유사도 순',
+                  },
+                  {
+                    label: '프로필을 읽은 고객',
+                    value: `${int(profiles.length)}명`,
+                    delta: '유사도 상위',
+                  },
+                ]}
+              />
+            </div>
+
+            {profiles.length > 0 && (
+              <>
+                <section className="mt-4" aria-labelledby="lookalike-dist">
+                  <h2 id="lookalike-dist" className="label h-6">
+                    프로필을 읽은 {int(profiles.length)}명의 분포
+                  </h2>
+                  <div className="grid gap-4 md:grid-cols-3">
+                    <Bars title="연령대" rows={ages} />
+                    <Bars title="멤버십 등급" rows={grades} />
+                    <Bars title="시도 (많은 순 5곳)" rows={sidos} />
+                  </div>
+                </section>
+
+                <div className="card mt-4 max-h-96 overflow-x-auto overflow-y-auto">
+                  <table className="table-plain">
+                    <thead>
+                      <tr>
+                        <th className="sticky top-0 bg-ink-900 text-right">순위</th>
+                        <th className="sticky top-0 bg-ink-900">고객 번호</th>
+                        <th className="sticky top-0 bg-ink-900 text-right">연령</th>
+                        <th className="sticky top-0 bg-ink-900">성별</th>
+                        <th className="sticky top-0 bg-ink-900">시도</th>
+                        <th className="sticky top-0 bg-ink-900">멤버십 등급</th>
+                        <th className="sticky top-0 bg-ink-900">VIP</th>
+                        <th className="sticky top-0 bg-ink-900">코호트</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {profiles.map((p, i) => (
+                        <tr key={`${p.cust_id}-${i}`}>
+                          <td className="text-right font-mono text-xs">{int(p.rank)}</td>
+                          <td><span className="id-tag">{p.cust_id ?? '—'}</span></td>
+                          <td className="text-right font-mono text-xs">{isNum(p.age) ? `${p.age}세` : '—'}</td>
+                          <td>{p.gender ? GENDER[p.gender] ?? p.gender : '—'}</td>
+                          <td>{p.sido ?? '—'}</td>
+                          <td>{p.grade ?? '—'}</td>
+                          <td>{p.vip ? YES_NO[p.vip] ?? p.vip : '—'}</td>
+                          <td className="font-mono text-xs">{p.depth ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {rest.length > 0 && (
+              <section className="mt-4" aria-labelledby="lookalike-rest">
+                <div className="flex h-6 items-start justify-between">
+                  <h2 id="lookalike-rest" className="label">번호만 받은 고객</h2>
+                  <span className="font-mono text-2xs text-ink-500">{int(rest.length)}명</span>
+                </div>
+                <div className="card flex max-h-32 flex-wrap gap-1 overflow-y-auto p-3">
+                  {rest.slice(0, REST_SHOWN).map((id) => (
+                    <span key={id} className="id-tag">{id}</span>
+                  ))}
+                </div>
+                {rest.length > REST_SHOWN && (
+                  <p className="mt-2 text-xs text-ink-500">
+                    유사도 순으로 {int(REST_SHOWN)}명까지 보여 줍니다. 나머지 {int(rest.length - REST_SHOWN)}명은 생략했습니다
+                  </p>
+                )}
+              </section>
+            )}
+            {isNum(count) && count > expanded.length && (
+              <p className="mt-2 text-xs text-ink-500">
+                찾은 고객 {int(count)}명 가운데 유사도 순으로 {int(expanded.length)}명까지 번호를 받습니다
+              </p>
+            )}
+          </>
+        )}
+
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="룩어라이크 확장"
+              scenarioCode="F"
+              personaLabel={personaLabel(active)}
+              sources={['real:Customer', 'synthetic:Customer']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`lookalike-${active}`}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,43 +1,71 @@
 'use client';
+
+// The written summary of a scenario run: markdown as it streams in, the
+// department it was written for, the classes it read, and MD / PDF export.
+// Every scenario page ends with one.
+
 import { useState } from 'react';
-import { Download, FileText, Sparkles } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
 import { MarkdownView } from './MarkdownView';
 
 type Props = {
   title: string;
   scenarioCode?: string;
   personaLabel?: string;
+  /** What the summary read, as `kind:Class` — `real:FuelTransaction`,
+   *  `synthetic:Customer`, `external:WeatherObservation`. */
   sources?: string[];
   summary?: string;
   loading?: boolean;
+  /** The run was stopped: what arrived is shown and marked as partial. */
+  stopped?: boolean;
   filenameBase?: string;
 };
 
-/** Sonnet 4.6 5섹션 markdown 인사이트 + MD/PDF 다운로드 버튼.
- *  모든 시나리오 페이지가 공통으로 사용. */
+const KIND: Record<string, string> = { real: '실 데이터', synthetic: '합성', external: '외부' };
+
+/** `['real:A', 'real:B', 'external:C']` → `실 데이터 A, B · 외부 C`. */
+function sourceLine(sources: string[]): string {
+  const groups = new Map<string, string[]>();
+  for (const s of sources) {
+    const i = s.indexOf(':');
+    const kind = i > 0 ? s.slice(0, i) : s;
+    const name = i > 0 ? s.slice(i + 1) : '';
+    const list = groups.get(kind) ?? [];
+    if (name) list.push(name);
+    groups.set(kind, list);
+  }
+  return [...groups.entries()]
+    .map(([kind, names]) => `${KIND[kind] ?? kind}${names.length ? ` ${names.join(', ')}` : ''}`)
+    .join(' · ');
+}
+
+const BRAND = '#0067b1';
+
 export default function InsightReport({
-  title, scenarioCode, personaLabel, sources = ['real'],
-  summary, loading, filenameBase = 'insight',
+  title, scenarioCode, personaLabel, sources = [],
+  summary, loading, stopped, filenameBase = 'insight',
 }: Props) {
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  const from = sourceLine(sources);
 
   function downloadMarkdown() {
     if (!summary) return;
     const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19);
     const md = [
-      `# ${title} — Sonnet 4.6 인사이트`,
+      `# ${title} 요약`,
       '',
       `- 시나리오: ${scenarioCode ?? '—'}`,
-      `- 부서 페르소나: ${personaLabel ?? '—'}`,
-      `- 출처: ${sources.join(', ')}`,
+      `- 부서: ${personaLabel ?? '—'}`,
+      `- 출처: ${from || '—'}`,
       `- 생성: ${stamp}`,
       '',
       '---',
       '',
       summary,
     ].join('\n');
-    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = `${filenameBase}-${Date.now()}.md`;
@@ -50,91 +78,80 @@ export default function InsightReport({
   async function downloadPdf() {
     if (!summary || exporting) return;
     setExporting(true);
+    setExportError(false);
     try {
       const { exportToPdf } = await import('@/lib/pdf-export');
       const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ');
-      // 5섹션 markdown을 ## 헤더로 split → PDF section.
-      const parts = summary.split(/\n##\s+/m);
-      const sections = parts
+      // One PDF section per `## ` heading; text before the first heading is
+      // the opening section.
+      const sections = summary
+        .split(/^##\s+/m)
         .map((part, i) => {
-          if (i === 0) {
-            // 첫 부분은 헤더 없는 도입부 또는 첫 섹션.
-            const lines = part.split('\n').filter((l) => l.trim());
-            const firstLine = lines[0] ?? '';
-            const heading = firstLine.startsWith('## ') ? firstLine.replace(/^##\s+/, '') : '요약';
-            const body = firstLine.startsWith('## ')
-              ? lines.slice(1).join('\n')
-              : lines.join('\n');
-            return { badge: '1', title: heading, body, accentColor: '#fb923c' };
-          }
-          const newlineIdx = part.indexOf('\n');
-          const heading = newlineIdx >= 0 ? part.slice(0, newlineIdx).trim() : part.trim();
-          const body = newlineIdx >= 0 ? part.slice(newlineIdx + 1).trim() : '';
-          const accents = ['#fb923c', '#34d399', '#60a5fa', '#a78bfa', '#f472b6'];
+          const text = part.trim();
+          if (!text) return null;
+          if (i === 0) return { badge: '1', title: '요약', body: text, accentColor: BRAND };
+          const nl = text.indexOf('\n');
           return {
             badge: String(i + 1),
-            title: heading || `섹션 ${i + 1}`,
-            body,
-            accentColor: accents[i % accents.length],
+            title: nl >= 0 ? text.slice(0, nl).trim() : text,
+            body: nl >= 0 ? text.slice(nl + 1).trim() : '',
+            accentColor: BRAND,
           };
         })
-        .filter((s) => s.body || s.title);
+        .filter((s): s is NonNullable<typeof s> => s !== null);
 
       await exportToPdf({
-        title: `${title} — Sonnet 4.6 인사이트`,
-        meta: `${personaLabel ?? '—'} · ${sources.join(', ')} · 생성 ${stamp}`,
+        title: `${title} 요약`,
+        meta: [personaLabel, from, `생성 ${stamp}`].filter(Boolean).join(' · '),
         sections,
-        footer: `Ontology GCC PoC · ${title} · ${stamp}`,
+        footer: `Ontology GCC · ${title} · ${stamp}`,
         filename: `${filenameBase}-${Date.now()}`,
       });
+    } catch {
+      setExportError(true);
     } finally {
       setExporting(false);
     }
   }
 
   return (
-    <section className="mt-4 rounded-lg border border-ink-700 bg-ink-800 p-5">
-      <div className="flex items-center gap-2 mb-3 flex-wrap">
-        <Sparkles className="w-4 h-4 text-accent-400" />
-        <h2 className="text-sm font-semibold text-ink-100">{title} — Sonnet 4.6 인사이트</h2>
-        {personaLabel && (
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-900 border border-ink-700 text-ink-400">
-            {personaLabel} 어조
-          </span>
-        )}
-        {sources.map((s) => (
-          <span key={s} className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-emerald-300">
-            {s}
-          </span>
-        ))}
-        {summary && (
+    <section className="card p-5" aria-label={`${title} 요약`}>
+      <div className="mb-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="text-sm font-medium text-ink-100">요약</h2>
+        {personaLabel && <span className="text-xs text-ink-400">{personaLabel} 관점</span>}
+        {from && <span className="min-w-0 truncate font-mono text-2xs text-ink-500" title={from}>{from}</span>}
+        {summary && !loading && (
           <div className="ml-auto flex items-center gap-2">
-            <button onClick={downloadMarkdown}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-ink-700 text-ink-300 hover:border-accent-500 hover:text-accent-300 transition"
-              title="Markdown 다운로드">
-              <FileText className="w-3.5 h-3.5" /> MD
+            <button type="button" onClick={downloadMarkdown} className="btn btn-secondary btn-sm">
+              <FileText strokeWidth={1.5} />
+              MD
             </button>
-            <button onClick={downloadPdf} disabled={exporting}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-ink-700 text-ink-300 hover:border-accent-500 hover:text-accent-300 transition disabled:opacity-50"
-              title="PDF 다운로드">
-              <Download className="w-3.5 h-3.5" /> {exporting ? 'PDF 생성 중...' : 'PDF'}
+            <button type="button" onClick={downloadPdf} disabled={exporting} className="btn btn-secondary btn-sm">
+              <Download strokeWidth={1.5} />
+              {exporting ? 'PDF 만드는 중' : 'PDF'}
             </button>
           </div>
         )}
       </div>
+
       {summary ? (
         <MarkdownView text={summary} />
       ) : loading ? (
-        <div className="space-y-2">
-          <div className="h-3 bg-ink-700 rounded animate-pulse w-2/3" />
-          <div className="h-3 bg-ink-700 rounded animate-pulse w-3/4" />
-          <div className="h-3 bg-ink-700 rounded animate-pulse w-1/2" />
-          <div className="h-3 bg-ink-700 rounded animate-pulse w-full" />
-          <div className="h-3 bg-ink-700 rounded animate-pulse w-5/6" />
-          <p className="text-xs text-ink-500 italic mt-3">Sonnet 4.6이 5섹션 인사이트를 생성하는 중...</p>
-        </div>
+        <p className="flex items-center gap-2 text-sm text-ink-400">
+          <span className="live-dot" />
+          요약을 작성하고 있습니다
+        </p>
       ) : (
-        <p className="text-sm text-ink-500 italic">실행 후 Sonnet 4.6 5섹션 인사이트가 여기에 표시됩니다.</p>
+        <p className="text-sm text-ink-500">
+          {stopped ? '요약이 작성되기 전에 중단했습니다' : '실행하면 요약이 여기에 표시됩니다'}
+        </p>
+      )}
+
+      {summary && stopped && (
+        <p className="notice mt-3">중단한 시점까지 작성된 내용입니다</p>
+      )}
+      {exportError && (
+        <p className="notice notice-bad mt-3">PDF를 만들지 못했습니다. MD로 내려받을 수 있습니다</p>
       )}
     </section>
   );

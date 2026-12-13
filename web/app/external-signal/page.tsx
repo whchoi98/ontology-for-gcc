@@ -1,240 +1,255 @@
 'use client';
+
+// J — 외부 시그널 융합. Counts one customer's card consumption index, app
+// events and survey responses (or the totals over all customers when no id is
+// given) and has two texts written from them: a short explanation and the
+// five-section summary. Calls POST /external-signal/fuse-stream, which sends
+// the two texts on separate delta channels (`narrative`, `summary`).
+
 import { useEffect, useState } from 'react';
-import { Radio } from 'lucide-react';
 import { ScenarioHeader } from '@/components/ScenarioHeader';
-import { MarkdownView } from '@/components/MarkdownView';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
+import { KpiStrip } from '@/components/KpiStrip';
 import InsightReport from '@/components/InsightReport';
-import { streamSSE } from '@/lib/api-client';
+import { MarkdownView } from '@/components/MarkdownView';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
+import { CUST_ID_MAX } from '@/lib/input-limits';
 import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel } from '@/lib/personas';
 import type { Persona } from '@/lib/types';
+import { useSseRun } from '@/lib/use-sse-run';
 
-type Sample = { label: string; cid: string; persona: Persona };
-
-const SAMPLES: Sample[] = [
-  { persona: 'marketing',  cid: '1',  label: 'cust_id=1 — 마케팅 시점 narrative' },
-  { persona: 'marketing',  cid: '5',  label: 'cust_id=5 — 캠페인 타이밍 분석' },
-  { persona: 'marketing',  cid: '12', label: 'cust_id=12 — 20대 행동 패턴' },
-  { persona: 'strategy',   cid: '1',  label: 'cust_id=1 — 세그먼트 영향도' },
-  { persona: 'strategy',   cid: '15', label: 'cust_id=15 — 50대 충성 분석' },
-  { persona: 'strategy',   cid: '460', label: 'cust_id=460 — coupon-only 행동' },
-  { persona: 'data-ai',    cid: '1',  label: 'cust_id=1 — 4-source cross-correlation' },
-  { persona: 'data-ai',    cid: '12', label: 'cust_id=12 — anomaly 탐지' },
-  { persona: 'data-ai',    cid: '',   label: 'cohort 평균 — 4 source 분포' },
-  { persona: 'crm',        cid: '1',  label: 'cust_id=1 — 멤버 행동 narrative' },
-  { persona: 'crm',        cid: '5',  label: 'cust_id=5 — Black 등급' },
-  { persona: 'crm',        cid: '460', label: 'cust_id=460 — PLCC 보유자' },
-  { persona: 'retail-ops', cid: '1',  label: 'cust_id=1 — 거주지 권역 영향' },
-  { persona: 'retail-ops', cid: '12', label: 'cust_id=12 — 권역 + 날씨' },
-  { persona: 'retail-ops', cid: '',   label: '권역별 cohort 평균' },
-];
-
-const PERSONA_TONE: Record<Persona, string> = {
-  marketing: 'border-blue-500/50 bg-blue-500/15 text-blue-200',
-  strategy: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  'data-ai': 'border-amber-500/50 bg-amber-500/15 text-amber-200',
-  crm: 'border-rose-500/50 bg-rose-500/15 text-rose-200',
-  'retail-ops': 'border-violet-500/50 bg-violet-500/15 text-violet-200',
-};
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
+/** One row of `fused_rows`: the per-customer shape, the all-customers shape,
+ *  or `{ error }` when the graph query failed. */
+type FusedRow = {
+  cust_id?: string | null;
+  vip?: string | null;
+  index_count?: number | null;
+  app_events?: number | null;
+  survey_responses?: number | null;
+  cust_n?: number | null;
+  app_events_total?: number | null;
+  avg_car_idx?: number | null;
+  has_idx_count?: number | null;
+  error?: string | null;
 };
 
-// ── SSE phase chips (mirrors insights pattern) ────────────────────────
-type PhaseChip = { name: string; label: string; tone: string };
-
-const PHASE_TONES: Record<string, string> = {
-  querying_neptune:    'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  neptune_done:        'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  narrative_streaming: 'border-cyan-500/50    bg-cyan-500/15    text-cyan-200',
-  narrative_done:      'border-cyan-500/50    bg-cyan-500/15    text-cyan-200',
-  summary_streaming:   'border-orange-500/50  bg-orange-500/15  text-orange-200',
-  summary_done:        'border-orange-500/50  bg-orange-500/15  text-orange-200',
-};
-
-function phaseMeta(name: string, count?: number, len?: number): PhaseChip {
-  const map: Record<string, string> = {
-    querying_neptune:    'Neptune 4-source 집계 중',
-    neptune_done:        `Neptune 집계 완료 (${count ?? 0} rows)`,
-    narrative_streaming: 'Sonnet 4.6 narrative 생성 중',
-    narrative_done:      `narrative 완성 (${len ?? 0}자)`,
-    summary_streaming:   'Sonnet 4.6 5섹션 인사이트 생성 중',
-    summary_done:        `5섹션 인사이트 완성 (${len ?? 0}자)`,
-  };
-  return {
-    name,
-    label: map[name] ?? name,
-    tone: PHASE_TONES[name] ?? 'border-slate-500/50 bg-slate-500/15 text-slate-200',
-  };
-}
-
-type FuseResult = {
-  fused_rows?: unknown[];
+type StreamData = {
+  text?: string;
+  channel?: string;
+  fused_rows?: FusedRow[];
   narrative?: string;
   summary?: string;
 };
 
+type Sample = { persona: Persona; cid: string; label: string };
+
+// Every id is a Customer in the graph; the label is that customer's own
+// attributes. An empty id asks for the totals over all customers.
+const SAMPLES: Sample[] = [
+  { persona: 'marketing',  cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'marketing',  cid: '5',   label: '20대, 서울, Gold 등급' },
+  { persona: 'marketing',  cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'strategy',   cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'strategy',   cid: '15',  label: '50대, 부산, Gold 등급' },
+  { persona: 'strategy',   cid: '460', label: '40대, 경기, Gold 등급' },
+  { persona: 'data-ai',    cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'data-ai',    cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'data-ai',    cid: '',    label: '전체 고객 집계' },
+  { persona: 'crm',        cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'crm',        cid: '5',   label: '20대, 서울, Gold 등급' },
+  { persona: 'crm',        cid: '460', label: '40대, 경기, Gold 등급' },
+  { persona: 'retail-ops', cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'retail-ops', cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'retail-ops', cid: '',    label: '전체 고객 집계' },
+];
+
+const int = (v: number | null | undefined) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—';
+
+const fixed = (v: number | null | undefined, digits: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? v.toFixed(digits) : '—';
+
+const yesNo = (v: string | null | undefined) => (v === 'Y' ? '예' : v === 'N' ? '아니요' : '—');
+
 export default function ExternalSignalPage() {
-  const { active, setActive } = useActivePersona();
+  const { active } = useActivePersona();
+  const run = useSseRun();
+  const { reset } = run;
   const [cid, setCid] = useState('1');
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [narrative, setNarrative] = useState<string>('');
-  const [summary, setSummary] = useState<string>('');
-  const [fusedRows, setFusedRows] = useState<unknown[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hasRun, setHasRun] = useState(false);
+  const [rows, setRows] = useState<FusedRow[] | null>(null);
+  const [narrative, setNarrative] = useState('');
+  const [summary, setSummary] = useState('');
+  // The id the shown result was asked for ('' = all customers).
+  const [target, setTarget] = useState('');
 
+  // Both texts are written for one department: drop them when it changes.
   useEffect(() => {
-    setPhases([]); setNarrative(''); setSummary(''); setFusedRows([]); setHasRun(false);
-  }, [active]);
+    reset();
+    setRows(null);
+    setNarrative('');
+    setSummary('');
+  }, [active, reset]);
 
-  async function go(c?: string) {
-    const cc = c ?? cid;
-    setLoading(true); setHasRun(true);
-    setPhases([]); setNarrative(''); setSummary(''); setFusedRows([]);
-
-    try {
-      for await (const ev of streamSSE<{
-        name?: string; count?: number; len?: number;
-        text?: string; channel?: string;
-        fused_rows?: unknown[]; narrative?: string; summary?: string;
-      }>('/api/external-signal/fuse-stream', { persona_id: active, cust_id: cc || null })) {
-        const d = ev.data ?? {};
-        if (ev.type === 'phase' && d.name) {
-          setPhases((p) => [...p, phaseMeta(d.name!, d.count, d.len)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          if (d.channel === 'summary') {
-            setSummary((s) => s + d.text);
-          } else {
-            setNarrative((n) => n + (d.text || ''));
-          }
+  function fuse(id = cid) {
+    const custId = id.trim();
+    setRows(null);
+    setNarrative('');
+    setSummary('');
+    setTarget(custId);
+    void run.start<StreamData>(
+      '/external-signal/fuse-stream',
+      { persona_id: active, cust_id: custId || null },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const chunk = ev.data.text;
+          if (ev.data.channel === 'summary') setSummary((s) => s + chunk);
+          else setNarrative((n) => n + chunk);
         } else if (ev.type === 'result') {
-          if (Array.isArray(d.fused_rows)) setFusedRows(d.fused_rows);
-          if (typeof d.narrative === 'string') setNarrative(d.narrative);
-          if (typeof d.summary === 'string') setSummary(d.summary);
+          if (Array.isArray(ev.data.fused_rows)) setRows(ev.data.fused_rows);
+          if (typeof ev.data.narrative === 'string') setNarrative(ev.data.narrative);
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally {
-      setLoading(false);
-    }
+      },
+    );
   }
 
-  const filtered = SAMPLES.filter((s) => s.persona === active);
-  const showOutput = hasRun || loading;
+  const samples = SAMPLES.filter((s) => s.persona === active);
+  const done = run.started && !run.running;
+  const row = rows?.[0];
+  const queryFailed = typeof row?.error === 'string';
+  const figures = row && !queryFailed
+    ? target
+      ? [
+          { label: '소비 지수 레코드', value: int(row.index_count) },
+          { label: '앱 이벤트', value: int(row.app_events) },
+          { label: '설문 응답', value: int(row.survey_responses) },
+          { label: 'VIP', value: yesNo(row.vip) },
+        ]
+      : [
+          { label: '앱 이벤트', value: int(row.app_events_total), delta: '전체 고객' },
+          { label: '소비 지수 레코드', value: int(row.has_idx_count), delta: '전체 고객' },
+          // Both are taken over the joined rows (customer × app event ×
+          // index), so `cust_n` is not a count of distinct customers.
+          { label: '자동차 필요 지수 평균', value: fixed(row.avg_car_idx, 2), delta: '집계 행 기준' },
+          { label: '집계 행', value: int(row.cust_n), delta: '고객과 앱 이벤트, 지수의 조합' },
+        ]
+    : null;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="J" title="외부 시그널 융합"
-        tech="현대카드 ConsumptionIndex + AppEvent + SurveyResponse + KMA WeatherObservation → cross-source narrative + 5섹션 인사이트 (SSE)" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">J. 외부 시그널 융합</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            4 source (현대카드 소비지수 · 앱 행동 로그 · 운전중 불편 설문 · KMA 기상)를
-            <span className="text-accent-300 font-semibold"> Bedrock Sonnet 4.6</span>이 cross-source narrative로 묶고,
-            연이어 5섹션 markdown 인사이트를 생성합니다. 각 단계는 SSE phase 칩으로 실시간 노출됩니다.
-          </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <div className="flex gap-2 mb-4">
-          <input className="flex-1 bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 outline-none focus:border-accent-500"
-            placeholder="cust_id (없으면 cohort 평균)" value={cid} onChange={(e) => setCid(e.target.value)} />
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <Radio className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-            {loading ? '융합 중...' : '융합 분석'}
-          </button>
-        </div>
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="J"
+        title="외부 시그널 융합"
+        tech="Neptune 소비 지수 × 앱 이벤트 × 설문 집계 · Bedrock 설명 · Bedrock 요약"
+      />
 
-        {!showOutput && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">
-              {PERSONA_LABEL[active]} 부서 추천 — 클릭 즉시 융합
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {filtered.map((s, i) => (
-                <button key={i} type="button" disabled={loading}
-                  onClick={() => { setCid(s.cid); void go(s.cid); }}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-ink-700 bg-ink-900 hover:border-accent-500/60 hover:bg-ink-800 transition">
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${PERSONA_TONE[s.persona]}`}>
-                    {PERSONA_LABEL[s.persona]}
-                  </span>
-                  <span className="text-sm text-ink-200 leading-snug group-hover:text-accent-200">{s.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
+      <div className="mx-auto w-full max-w-4xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          고객 한 명의 카드 소비 지수, 앱 이벤트, 설문 응답 건수를 모아 짧은 설명과 부서 관점의 요약을 차례로 작성합니다.
+          고객 번호를 비우면 전체 고객의 합계로 작성합니다.
+        </p>
 
-        {/* ── SSE phase chips (live pipeline) ───────────── */}
-        {showOutput && phases.length > 0 && (
-          <div className="mb-4 flex flex-wrap gap-2">
-            {phases.map((p, i) => (
-              <span key={i}
-                className={`text-[11px] font-mono px-2 py-1 rounded-md border ${p.tone}`}>
-                {p.label}
-              </span>
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => { e.preventDefault(); fuse(); }}
+        >
+          <label className="block w-64">
+            <span className="label mb-1 block">고객 번호</span>
+            <input
+              className="field font-mono"
+              maxLength={CUST_ID_MAX}
+              value={cid}
+              onChange={(e) => setCid(e.target.value)}
+              placeholder="비우면 전체 고객"
+            />
+          </label>
+          <RunButton running={run.running} onStop={run.stop} label="분석" />
+        </form>
+
+        <div className="mt-6">
+          <div className="label mb-2">예시</div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {samples.map((s) => (
+              <button
+                key={`${s.cid}-${s.label}`}
+                type="button"
+                className="chip"
+                disabled={run.running}
+                onClick={() => { setCid(s.cid); fuse(s.cid); }}
+              >
+                {s.cid && <span className="id-tag">{s.cid}</span>}
+                <span className="min-w-0 truncate">{s.label}</span>
+              </button>
             ))}
-            {loading && (
-              <span className="text-[11px] font-mono px-2 py-1 rounded-md border border-ink-700 bg-ink-800 text-ink-400 animate-pulse">
-                ...
-              </span>
-            )}
           </div>
-        )}
-
-        {/* ── 융합 데이터 + narrative (좌우 분할) ────── */}
-        {showOutput && (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mb-4">
-            <div className="rounded-lg border border-ink-700 bg-ink-800 p-4">
-              <h2 className="text-sm font-semibold text-ink-100 mb-2">
-                융합 데이터 (4 source) <span className="text-[10px] font-mono text-ink-400">{fusedRows.length} rows</span>
-              </h2>
-              <pre className="text-[11px] text-ink-300 overflow-auto max-h-80 font-mono whitespace-pre-wrap">
-                {fusedRows.length > 0
-                  ? JSON.stringify(fusedRows, null, 2)
-                  : (loading ? 'Neptune 집계 대기...' : '데이터 없음')}
-              </pre>
-            </div>
-            <div className="rounded-lg border border-ink-700 bg-ink-800 p-4">
-              <h2 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-                <span>{PERSONA_LABEL[active]} 시점 narrative</span>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-900 border border-ink-700 text-ink-400">Sonnet 4.6</span>
-                {narrative && (
-                  <span className="text-[10px] font-mono text-ink-500 ml-auto">{narrative.length}자</span>
-                )}
-              </h2>
-              {narrative
-                ? <MarkdownView text={narrative} />
-                : <p className="text-sm text-ink-500 italic">{loading ? '생성 중...' : 'narrative 없음'}</p>}
-            </div>
-          </div>
-        )}
-
-        {/* ── 5섹션 인사이트 + MD/PDF ─────────────── */}
-        {showOutput && (
-          <InsightReport title="외부 시그널 융합" scenarioCode="J"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['external:현대카드ConsumptionIndex', 'external:KMA',
-                      'real:AppEvent', 'real:SurveyResponse', 'real:Customer']}
-            summary={summary} loading={loading}
-            filenameBase={`external-signal-${cid || 'cohort'}-${active}`} />
-        )}
-
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">외부 시그널 융합</strong>은 GCC 내부 데이터 (Customer/Transaction)와 외부 source
-            (현대카드 자동차 소비지수 · KMA 기상 관측 · 에어브릿지 앱 이벤트 · 운전중 설문)를 한 고객 단위로 join한 다음,
-            Sonnet 4.6이 부서 어조로 종합 narrative + 5섹션 인사이트를 SSE로 생성합니다.
-            "이 고객은 평일 출근시간대 휘발유 충성도가 높고 강수일에 셀프 주유를 선호함" 같은 cross-source 인사이트.
-          </p>
         </div>
+
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {queryFailed && (
+          <p className="notice notice-bad mt-4">
+            그래프 조회가 실패해 집계 없이 작성된 글입니다. 다시 실행해 주세요
+          </p>
+        )}
+        {done && !run.error && !run.stopped && rows !== null && rows.length === 0 && (
+          <p className="notice mt-4">
+            {target
+              ? '이 번호의 고객을 찾지 못했습니다. 아래 글은 집계 없이 작성된 것입니다'
+              : '집계 결과가 비어 있습니다'}
+          </p>
+        )}
+
+        {figures && (
+          <div className="mt-6">
+            <div className="mb-2 flex items-center gap-2 text-xs text-ink-400">
+              대상
+              {target ? <span className="id-tag">{target}</span> : <span className="text-ink-100">전체 고객</span>}
+            </div>
+            <KpiStrip kpis={figures} />
+          </div>
+        )}
+
+        {run.started && (
+          <>
+            <section className="card mt-4 p-5" aria-label="설명">
+              <div className="mb-3 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+                <h2 className="text-sm font-medium text-ink-100">설명</h2>
+                <span className="text-xs text-ink-400">{personaLabel(active)} 관점</span>
+              </div>
+              {narrative ? (
+                <MarkdownView text={narrative} />
+              ) : run.running ? (
+                <p className="flex items-center gap-2 text-sm text-ink-400">
+                  <span className="live-dot" />
+                  설명을 작성하고 있습니다
+                </p>
+              ) : (
+                <p className="text-sm text-ink-500">
+                  {run.stopped ? '설명이 작성되기 전에 중단했습니다' : '설명을 받지 못했습니다'}
+                </p>
+              )}
+            </section>
+
+            <div className="mt-4">
+              <InsightReport
+                title="외부 시그널 융합"
+                scenarioCode="J"
+                personaLabel={personaLabel(active)}
+                sources={
+                  target
+                    ? ['external:ConsumptionIndex', 'real:AppEvent', 'real:SurveyResponse', 'real:Customer']
+                    : ['external:ConsumptionIndex', 'real:AppEvent', 'real:Customer']
+                }
+                summary={summary}
+                loading={run.running}
+                stopped={run.stopped}
+                filenameBase={`external-signal-${target || 'all'}-${active}`}
+              />
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

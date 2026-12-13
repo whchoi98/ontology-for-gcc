@@ -1,236 +1,330 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Users } from 'lucide-react';
+
+// D — 페르소나 매칭. /persona-match/stream reads each customer's transaction
+// count, total amount and VIP flag from Neptune, scores them against the
+// five departments' KPI rules and writes a summary for the active department.
+//
+// The scores are not on one scale: each department reads a different figure
+// and has its own maximum, and 데이터·AI gets the same score for everyone.
+// The note under the table says so, and the bars are drawn against the
+// highest score in the result rather than against 1.
+//
+// A department change clears the result: the summary on screen was written
+// for the previous department.
+
+import { useCallback, useEffect, useState } from 'react';
 import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
+import { KpiStrip } from '@/components/KpiStrip';
 import InsightReport from '@/components/InsightReport';
-import PipelineChips, { phaseMeta, type PhaseChip } from '@/components/PipelineChips';
-import { streamSSE } from '@/lib/api-client';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
 import { useActivePersona } from '@/lib/persona-context';
+import { PERSONAS, personaLabel } from '@/lib/personas';
 import type { Persona } from '@/lib/types';
+import { useSseRun } from '@/lib/use-sse-run';
 
-type Match = { cust_id: string; best_persona: string; all_scores: Record<string, number> };
-type Sample = { label: string; csv: string; persona: Persona };
-
-const SAMPLES: Sample[] = [
-  { persona: 'marketing',  csv: '1,2,3,4,5',                        label: 'deep-history 5명 매칭' },
-  { persona: 'marketing',  csv: '1,5,12,15,19',                     label: '20대 vs 50대 페르소나 차이' },
-  { persona: 'marketing',  csv: '1,2,3,4,5,460,401,288,471,342',    label: '코호트 혼합 10명' },
-  { persona: 'strategy',   csv: '460,401,288,471,342',              label: 'coupon-only 5명 매칭' },
-  { persona: 'strategy',   csv: '1,2,3',                            label: 'VIP 후보 매칭 점수 분포' },
-  { persona: 'strategy',   csv: '12,15,19',                         label: '20대 충성 분석' },
-  { persona: 'data-ai',    csv: '1,2,3,4,5,6,7,8,9,10',             label: 'KPI 가중치 × Customer 10명' },
-  { persona: 'data-ai',    csv: '460,401,288,471,342',              label: '점수 분포 anomaly 탐지' },
-  { persona: 'data-ai',    csv: '1,12,15',                          label: 'best_persona 분포' },
-  { persona: 'crm',        csv: '1,2,3,4,5',                        label: 'Black 등급 페르소나 매칭' },
-  { persona: 'crm',        csv: '460,401,288',                      label: 'PLCC 보유자 매칭' },
-  { persona: 'crm',        csv: '12,15,19',                         label: '멤버십 등급별 페르소나' },
-  { persona: 'retail-ops', csv: '1,2,3',                            label: '서울/경기 거주 매칭' },
-  { persona: 'retail-ops', csv: '460,401,288,471,342',              label: '시도 권역 페르소나 분포' },
-  { persona: 'retail-ops', csv: '1,2,3,4,5',                        label: '주유소 권역 5명' },
-];
-
-const PERSONA_TONE: Record<Persona, string> = {
-  marketing:    'border-blue-500/50    bg-blue-500/15    text-blue-200',
-  strategy:     'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  'data-ai':    'border-amber-500/50   bg-amber-500/15   text-amber-200',
-  crm:          'border-rose-500/50    bg-rose-500/15    text-rose-200',
-  'retail-ops': 'border-violet-500/50  bg-violet-500/15  text-violet-200',
+type Match = {
+  cust_id?: string | number | null;
+  best_persona?: string | null;
+  all_scores?: Record<string, number | null> | null;
 };
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
+
+type StreamData = {
+  text?: string;
+  matches?: Match[];
+  avg_scores?: Record<string, number | null>;
+  best_counts?: Record<string, number | null>;
+  summary?: string;
 };
+
+type Sample = { ids: string; label: string };
+
+// The labels state attributes these customers have in the graph (cohort, age,
+// grade, 시도, PLCC and VIP flags, read through /objects/customer/<id>).
+const SAMPLES: Record<Persona, Sample[]> = {
+  marketing: [
+    { ids: '1,2,3,4,5', label: '20대부터 50대까지 5명' },
+    { ids: '1,5,12,15,19', label: '20대 3명과 30대, 50대 각 1명' },
+    { ids: '1,2,3,4,5,460,401,288,471,342', label: 'deep-history와 coupon-only 코호트 10명' },
+  ],
+  strategy: [
+    { ids: '460,401,288,471,342', label: 'coupon-only 코호트 5명' },
+    { ids: '1,2,3', label: 'deep-history 코호트 3명' },
+    { ids: '12,15,19', label: 'Black, Gold, Silver 등급 각 1명' },
+  ],
+  'data-ai': [
+    { ids: '1,2,3,4,5,6,7,8,9,10', label: '고객 번호 1번부터 10번까지' },
+    { ids: '460,401,288,471,342', label: 'coupon-only 코호트 5명의 점수 분포' },
+    { ids: '1,12,15', label: 'Silver, Black, Gold 등급 각 1명' },
+  ],
+  crm: [
+    { ids: '1,2,3,4,5', label: 'Silver 2명과 Gold 3명' },
+    { ids: '460,401,288', label: 'PLCC 보유 1명과 미보유 2명' },
+    { ids: '12,15,19', label: '등급이 다른 3명, VIP 1명 포함' },
+  ],
+  'retail-ops': [
+    { ids: '1,2,3', label: '서울 2명과 경남 1명' },
+    { ids: '460,401,288,471,342', label: '경기, 경남, 서울에 사는 5명' },
+    { ids: '1,2,3,4,5', label: '서울, 경남, 강원에 사는 5명' },
+  ],
+};
+
+/** Ids as typed: commas, spaces or line breaks between them, duplicates dropped. */
+function parseIds(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+}
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const score = (v: number | null | undefined) => (isNum(v) ? v.toFixed(3) : '—');
+
+/** Department name for a score key; the key itself when the API adds one the
+ *  web does not know. */
+const deptName = (id: string | null | undefined) =>
+  PERSONAS.find((p) => p.id === id)?.label ?? id ?? '—';
+
+/** The department with the highest figure in a `{department: number}` map. */
+function topEntry(map: Record<string, number | null> | undefined): [string, number] | undefined {
+  return Object.entries(map ?? {})
+    .filter((e): e is [string, number] => isNum(e[1]))
+    .sort((a, b) => b[1] - a[1])[0];
+}
+
+/** Gap between a customer's highest and second-highest score. */
+function margin(m: Match): number | null {
+  const sorted = Object.values(m.all_scores ?? {}).filter(isNum).sort((a, b) => b - a);
+  return sorted.length >= 2 ? sorted[0] - sorted[1] : null;
+}
 
 export default function PersonaMatchPage() {
-  const { active, setActive } = useActivePersona();
-  const [csv, setCsv] = useState('1,2,3,4,5,460,401,288,471,342');
+  const { active } = useActivePersona();
+  const run = useSseRun();
+  const { reset } = run;
+  const [ids, setIds] = useState('1,2,3,4,5,460,401,288,471,342');
+  /** The ids of the last run, to order the rows and to name the ones the
+   *  graph does not have. */
+  const [requested, setRequested] = useState<string[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
-  const [summary, setSummary] = useState<string>('');
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hasRun, setHasRun] = useState(false);
+  const [avgScores, setAvgScores] = useState<Record<string, number | null>>({});
+  const [bestCounts, setBestCounts] = useState<Record<string, number | null>>({});
+  const [summary, setSummary] = useState('');
+
+  const clear = useCallback(() => {
+    setMatches([]);
+    setAvgScores({});
+    setBestCounts({});
+    setSummary('');
+  }, []);
 
   useEffect(() => {
-    setMatches([]); setSummary(''); setPhases([]); setHasRun(false);
-  }, [active]);
+    clear();
+    reset();
+  }, [active, clear, reset]);
 
-  async function go(idsCsv?: string) {
-    const ids = (idsCsv ?? csv).split(',').map((s) => s.trim()).filter(Boolean);
-    setLoading(true); setMatches([]); setSummary(''); setPhases([]); setHasRun(true);
-    try {
-      for await (const ev of streamSSE<{
-        name?: string; count?: number; len?: number; desc?: string;
-        text?: string; channel?: string;
-        matches?: Match[]; summary?: string;
-      }>('/api/persona-match/stream', { cust_ids: ids, persona_id: active })) {
-        const d = ev.data ?? {};
-        if (ev.type === 'phase' && d.name) {
-          setPhases((p) => [...p, phaseMeta(d.name!, d)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          setSummary((s) => s + d.text);
+  function match(text: string) {
+    const custIds = parseIds(text);
+    if (custIds.length === 0) return;
+    clear();
+    setRequested(custIds);
+    void run.start<StreamData>(
+      '/persona-match/stream',
+      { cust_ids: custIds, persona_id: active },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const chunk = ev.data.text;
+          setSummary((s) => s + chunk);
         } else if (ev.type === 'result') {
-          if (Array.isArray(d.matches)) setMatches(d.matches as Match[]);
-          if (typeof d.summary === 'string') setSummary(d.summary);
+          if (Array.isArray(ev.data.matches)) setMatches(ev.data.matches);
+          if (ev.data.avg_scores) setAvgScores(ev.data.avg_scores);
+          if (ev.data.best_counts) setBestCounts(ev.data.best_counts);
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  const scoreKeys = matches[0]?.all_scores ? Object.keys(matches[0].all_scores) : [];
-  const filtered = SAMPLES.filter((s) => s.persona === active);
+  // Rows in the order the ids were entered; the API returns them unordered.
+  const position = new Map(requested.map((id, i) => [id, i]));
+  const rows = [...matches].sort(
+    (a, b) => (position.get(String(a.cust_id)) ?? requested.length) - (position.get(String(b.cust_id)) ?? requested.length),
+  );
+  const found = new Set(matches.map((m) => String(m.cust_id)));
+  const missing = requested.filter((id) => !found.has(id));
+
+  // Score columns: the five departments in their usual order, then any key
+  // the web does not know.
+  const keys = new Set(matches.flatMap((m) => Object.keys(m.all_scores ?? {})));
+  const columns = [
+    ...PERSONAS.map((p) => p.id as string).filter((id) => keys.has(id)),
+    ...[...keys].filter((k) => !PERSONAS.some((p) => p.id === k)),
+  ];
+  const maxScore = Math.max(0, ...matches.flatMap((m) => Object.values(m.all_scores ?? {}).filter(isNum)));
+
+  const margins = matches.map(margin).filter(isNum);
+  const avgMargin = margins.length > 0 ? margins.reduce((a, b) => a + b, 0) / margins.length : null;
+  const mostBest = topEntry(bestCounts);
+  const highestAvg = topEntry(avgScores);
+  const done = run.started && !run.running;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="D" title="페르소나 매칭"
-        tech="Customer KPI × 5 부서 가중치 → 매칭 점수 + 차별화 포인트" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">D. 페르소나 매칭</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            고객 cust_id 리스트와 5 부서 페르소나의 KPI 가중치 (마케팅: ROAS · CRM: PLCC · 리테일: 매출 등)를
-            곱해 부서별 매칭 점수를 산출합니다. <span className="text-accent-300 font-semibold">best_persona</span>는
-            가장 높은 점수를 받은 부서이며, 차별화가 큰 고객일수록 점수 분산이 큽니다.
-          </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <textarea className="w-full bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 mb-2 focus:border-accent-500 outline-none"
-          rows={2} value={csv} onChange={(e) => setCsv(e.target.value)}
-          placeholder="cust_id를 쉼표로 구분 (예: 1,2,3,4,5)" />
-        <button onClick={() => void go()} disabled={loading}
-          className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm transition mb-4">
-          <Users className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-          {loading ? '매칭 중...' : '매칭 실행'}
-        </button>
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="D"
+        title="페르소나 매칭"
+        tech="Neptune Customer × FuelTransaction 집계 · 부서별 KPI 규칙 점수 · Bedrock 요약"
+      />
 
-        {/* SSE 데이터 파이프라인 진행 표시 */}
-        <PipelineChips phases={phases} loading={loading} />
+      <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          고객 번호를 입력하면 고객마다 거래 수, 누적 결제 금액, VIP 여부를 읽어 다섯 부서의 KPI 규칙으로
+          부서별 점수를 계산합니다. 점수가 가장 높은 부서와 1, 2위 점수 차이를 함께 보여 줍니다.
+        </p>
 
-        {!hasRun && !loading && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">
-              {PERSONA_LABEL[active]} 부서 추천 — 클릭 즉시 매칭
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {filtered.map((s, i) => (
-                <button key={i} type="button" disabled={loading}
-                  onClick={() => { setCsv(s.csv); void go(s.csv); }}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-ink-700 bg-ink-900 hover:border-accent-500/60 hover:bg-ink-800 transition">
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${PERSONA_TONE[s.persona]}`}>
-                    {PERSONA_LABEL[s.persona]}
-                  </span>
-                  <span className="text-sm text-ink-200 leading-snug group-hover:text-accent-200">{s.label}</span>
-                </button>
-              ))}
-            </div>
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => { e.preventDefault(); match(ids); }}
+        >
+          <label className="block min-w-0 flex-1 basis-80">
+            <span className="label mb-1 block">고객 번호</span>
+            <textarea
+              className="field font-mono"
+              rows={2}
+              value={ids}
+              onChange={(e) => setIds(e.target.value)}
+              placeholder="쉼표로 구분 (예: 1,2,3,4,5)"
+            />
+          </label>
+          <RunButton
+            running={run.running}
+            onStop={run.stop}
+            label="매칭"
+            disabled={parseIds(ids).length === 0}
+          />
+        </form>
+        <p className="mt-2 text-xs text-ink-500">
+          비식별 고객 번호입니다. 실 코호트는 숫자이고 합성 룩어라이크는 la-로 시작합니다
+        </p>
+
+        <div className="mt-4">
+          <h2 className="label mb-2">예시</h2>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {SAMPLES[active].map((s) => (
+              <button
+                key={s.ids}
+                type="button"
+                className="chip"
+                onClick={() => { setIds(s.ids); match(s.ids); }}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block">{s.label}</span>
+                  <span className="block truncate font-mono text-2xs text-ink-500">{s.ids}</span>
+                </span>
+              </button>
+            ))}
           </div>
+        </div>
+
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {done && !run.error && !run.stopped && matches.length === 0 && (
+          <p className="notice mt-4">입력한 고객 번호가 그래프에 없습니다. 번호를 확인해 주세요</p>
+        )}
+        {matches.length > 0 && missing.length > 0 && (
+          <p className="notice mt-4 flex flex-wrap items-center gap-2">
+            그래프에 없어 점수를 내지 못한 번호
+            {missing.map((id) => <span key={id} className="id-tag">{id}</span>)}
+          </p>
         )}
 
         {matches.length > 0 && (
           <>
-            {/* cust_id 설명 카드 */}
-            <div className="mb-4 p-3 rounded-lg border border-ink-700 bg-ink-900/60 text-xs text-ink-300 leading-relaxed">
-              <div className="font-semibold text-ink-100 mb-1.5">📌 cust_id 안내 (비식별 고객번호)</div>
-              <ul className="space-y-0.5 ml-3 list-disc">
-                <li><span className="font-mono text-blue-300">1 ~ 19</span> — <strong>deep-history</strong> 코호트 (실 데이터 33명 중 일부, 거래·앱·약관·쿠폰·설문 모두 보유)</li>
-                <li><span className="font-mono text-amber-300">20 ~ 503</span> — <strong>coupon-only</strong> 코호트 (484명, 쿠폰 발급/사용 데이터 위주)</li>
-                <li><span className="font-mono text-emerald-300">la-XXXXXX</span> — <strong>합성 룩어라이크</strong> 50K (deep-history 시드 임베딩 KNN 확장, 캠페인 타겟팅용)</li>
-              </ul>
-              <div className="mt-1.5 text-ink-400">PoC 비식별 데이터로 실명 없음. 식별이 필요한 경우 "고객-N (47세 여, 경남, Gold)" 형식으로 속성 라벨링 사용 (룩어라이크 페이지 참고).</div>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  {
+                    label: '점수를 낸 고객',
+                    value: `${matches.length.toLocaleString('ko-KR')}명`,
+                    delta: `입력한 ${requested.length.toLocaleString('ko-KR')}명 중`,
+                  },
+                  {
+                    label: '최고 점수가 가장 많은 부서',
+                    value: mostBest ? deptName(mostBest[0]) : '—',
+                    delta: mostBest ? `${mostBest[1].toLocaleString('ko-KR')}명` : undefined,
+                  },
+                  {
+                    label: '평균 점수가 가장 높은 부서',
+                    value: highestAvg ? deptName(highestAvg[0]) : '—',
+                    delta: highestAvg ? `평균 ${score(highestAvg[1])}` : undefined,
+                  },
+                  { label: '1, 2위 점수 차이', value: score(avgMargin), delta: '고객 평균' },
+                ]}
+              />
             </div>
 
-            {/* 점수 의미 안내 */}
-            <div className="mb-4 p-3 rounded-lg border border-ink-700 bg-ink-900/60 text-xs text-ink-300 leading-relaxed">
-              <div className="font-semibold text-ink-100 mb-1.5">📊 매칭 점수 (0 ~ 1) 의미</div>
-              <p className="text-ink-300">
-                각 부서의 KPI 가중치 × Customer 속성을 곱한 합. 가까울수록 그 부서 시점에서 의미가 큰 고객.
-                <strong className="text-accent-300 mx-1">best_persona</strong>는 max 점수 부서. 우측 막대는 0~1 시각화이며,
-                <strong className="text-amber-300 mx-1">margin</strong>은 best와 second-best의 격차 (큰 값일수록 부서 시점이 명확히 다름).
-              </p>
-            </div>
-
-            {/* 결과 카드 (테이블 대신 row 카드) */}
-            <div className="space-y-2">
-              {matches.map((m, i) => {
-                const sorted = Object.entries(m.all_scores).sort((a, b) => b[1] - a[1]);
-                const top = sorted[0];
-                const second = sorted[1];
-                const margin = top && second ? Math.max(0, top[1] - second[1]) : 0;
-                const maxScore = top ? top[1] : 0;
-                return (
-                  <div key={i} className="rounded-lg border border-ink-700 bg-ink-800 p-3">
-                    <div className="flex items-center gap-3 mb-2 flex-wrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-mono text-ink-500">cust_id</span>
-                        <span className="font-mono text-sm font-bold text-ink-100">{m.cust_id}</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-mono text-ink-500">best</span>
-                        <span className={`text-[11px] font-mono px-2 py-0.5 rounded border font-semibold ${PERSONA_TONE[m.best_persona as Persona] ?? 'border-ink-700 bg-ink-900 text-ink-300'}`}>
-                          {PERSONA_LABEL[m.best_persona as Persona] ?? m.best_persona} · {top?.[1].toFixed(3)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] font-mono text-ink-500">margin</span>
-                        <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${margin >= 0.15 ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-ink-700 bg-ink-900 text-ink-400'}`}>
-                          {margin.toFixed(3)} {margin >= 0.15 ? '뚜렷' : '근소'}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-1.5">
-                      {scoreKeys.map((k) => {
-                        const s = m.all_scores[k] ?? 0;
-                        const ratio = maxScore > 0 ? s / maxScore : 0;
-                        const isBest = k === m.best_persona;
-                        const tone = PERSONA_TONE[k as Persona] ?? 'border-ink-700 bg-ink-900 text-ink-300';
+            <div className="card mt-4 overflow-x-auto">
+              <table className="table-plain">
+                <thead>
+                  <tr>
+                    <th>고객 번호</th>
+                    <th>최고 점수 부서</th>
+                    {columns.map((k) => <th key={k} className="text-right">{deptName(k)}</th>)}
+                    <th className="text-right">1, 2위 차이</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((m, i) => (
+                    <tr key={`${m.cust_id}-${i}`}>
+                      <td><span className="id-tag">{m.cust_id ?? '—'}</span></td>
+                      <td>{deptName(m.best_persona)}</td>
+                      {columns.map((k) => {
+                        const v = m.all_scores?.[k];
+                        const best = k === m.best_persona;
+                        const width = isNum(v) && maxScore > 0 ? Math.max(0, Math.min(100, (v / maxScore) * 100)) : 0;
                         return (
-                          <div key={k} className={`rounded border p-1.5 ${isBest ? tone : 'border-ink-700 bg-ink-900'}`}>
-                            <div className="flex items-center justify-between mb-1">
-                              <span className="text-[10px] font-mono text-ink-300 truncate">{PERSONA_LABEL[k as Persona] ?? k}</span>
-                              <span className="text-[10px] font-mono font-bold text-ink-100">{s.toFixed(3)}</span>
+                          <td key={k}>
+                            <div className="flex items-center justify-end gap-2">
+                              <span className="h-1 w-12 shrink-0 overflow-hidden rounded-sm bg-ink-700" aria-hidden>
+                                <span
+                                  className={`block h-full ${best ? 'bg-accent-400' : 'bg-ink-500'}`}
+                                  style={{ width: `${width}%` }}
+                                />
+                              </span>
+                              <span className={`w-10 text-right font-mono text-xs ${best ? 'text-ink-100' : 'text-ink-400'}`}>
+                                {score(v)}
+                              </span>
                             </div>
-                            <div className="h-1 rounded bg-ink-700 overflow-hidden">
-                              <div
-                                className={`h-full ${isBest ? 'bg-accent-400' : 'bg-ink-500'}`}
-                                style={{ width: `${ratio * 100}%` }}
-                              />
-                            </div>
-                          </div>
+                          </td>
                         );
                       })}
-                    </div>
-                  </div>
-                );
-              })}
+                      <td className="text-right font-mono text-xs">{score(margin(m))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
+            <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-500">
+              부서마다 보는 지표와 최고점이 다릅니다. 마케팅은 누적 결제 금액, 고객전략과 리테일영업은 거래 수,
+              CRM·회원사업은 VIP 여부로 점수를 매기고, 데이터·AI는 모든 고객에게 같은 점수를 줍니다.
+              막대 길이는 이 결과에서 가장 높은 점수를 기준으로 그렸습니다
+            </p>
           </>
         )}
-        {hasRun && matches.length === 0 && !loading && (
-          <p className="text-sm text-ink-500 italic px-3 py-4 text-center border border-dashed border-ink-700 rounded-lg">
-            매칭 결과 없음. cust_id를 확인하거나 다른 코호트로 시도하세요.
-          </p>
-        )}
 
-        {hasRun && (
-          <InsightReport title="페르소나 매칭" scenarioCode="D"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['real:Customer', 'real:FuelTransaction']}
-            summary={summary} loading={loading}
-            filenameBase={`persona-match-${active}`} />
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="페르소나 매칭"
+              scenarioCode="D"
+              personaLabel={personaLabel(active)}
+              sources={['real:Customer', 'real:FuelTransaction']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`persona-match-${active}`}
+            />
+          </div>
         )}
-
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">페르소나 매칭</strong>은 각 부서의 KPI 우선순위 (마케팅 conversion·roas, 고객전략 retention·clv,
-            데이터·AI cluster_quality, CRM member_active·plcc, 리테일 station_volume·self_rate)를 가중치 벡터로 보고,
-            고객 속성 점수와 내적해 부서별 매칭 점수를 만듭니다. best_persona는 그 고객을 가장 잘 설명하는 부서입니다.
-          </p>
-        </div>
       </div>
     </div>
   );

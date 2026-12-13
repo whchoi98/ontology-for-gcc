@@ -3,94 +3,54 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Home, Search, MessageSquare, BarChart3, Users, Layers, GitMerge,
-  Megaphone, Map, ShieldCheck, Radio, AlertTriangle, CreditCard,
-  Compass, Cloud, GitBranch, Database, Brain, ListTree, Network,
-  Sparkles, ChevronRight, Activity, Fuel, Tag, Gift, BadgeCheck,
-  PhoneCall, Smartphone, ClipboardList, Building2, Calendar, Clock,
-  TrendingUp, ScrollText, Lightbulb, Code2,
+  Activity, Brain, Code2, Database, GitBranch, Home, ListTree, Network,
+  ShieldCheck, type LucideIcon,
 } from 'lucide-react';
 
+import { CLASSES } from '@/lib/ontology-meta';
+import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel, topScenarios } from '@/lib/personas';
+import { SCENARIOS } from '@/lib/scenarios';
 import { SidebarAuth } from './SidebarAuth';
 import { CompanyLogo } from './CompanyLogo';
 
 type Item = {
   href: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: LucideIcon;
   label: string;
-  badge?: string;
-  match?: (path: string) => boolean;
+  /** Quiet trailing text: a scenario letter or a class label. */
+  hint?: string;
 };
 
 type Section = { title: string; items: Item[] };
 
 const SECTIONS: Section[] = [
   {
-    title: '인사이트 페르소나 (5 부서 · 14 시나리오)',
+    title: '시나리오',
     items: [
-      { href: '/',                icon: Home,           label: '홈' },
-      { href: '/search',          icon: Search,         label: '하이브리드 검색',     badge: 'A' },
-      { href: '/chat',            icon: MessageSquare,  label: '페르소나 챗봇',       badge: 'B' },
-      { href: '/insights',        icon: BarChart3,      label: '인사이트 카드',       badge: 'C' },
-      { href: '/persona-match',   icon: Users,          label: '페르소나 매칭',       badge: 'D' },
-      { href: '/cluster',         icon: Layers,         label: '고객 클러스터링',     badge: 'E' },
-      { href: '/lookalike',       icon: GitMerge,       label: '룩어라이크 확장',     badge: 'F' },
-      { href: '/campaign-roi',    icon: Megaphone,      label: '캠페인 ROI',          badge: 'G' },
-      { href: '/network-map',     icon: Map,            label: '권역 경쟁 지도',      badge: 'H' },
-      { href: '/compliance',      icon: ShieldCheck,    label: '약관·가드레일',       badge: 'I' },
-      { href: '/external-signal', icon: Radio,          label: '외부 시그널 융합',    badge: 'J' },
-      { href: '/outlier',         icon: AlertTriangle,  label: '이상 행동 탐지',      badge: 'K' },
-      { href: '/payment',         icon: CreditCard,     label: '결제·멤버십',         badge: 'L' },
-      { href: '/journey',         icon: Compass,        label: '고객 통합 여정',      badge: 'M' },
-      { href: '/weather',         icon: Cloud,          label: '날씨 × 주유 상관',    badge: 'N' },
+      { href: '/', icon: Home, label: '홈' },
+      ...SCENARIOS.map((s) => ({ href: s.href, icon: s.icon, label: s.title, hint: s.letter })),
     ],
   },
   {
-    title: '메타 (Ontology)',
+    title: '온톨로지',
     items: [
-      { href: '/meta',      icon: GitBranch, label: '온톨로지 (25 클래스 · 표준 · 검증)' },
-      { href: '/codegraph', icon: Code2,     label: '코드 지식 그래프 (graphify)' },
+      { href: '/meta',      icon: GitBranch, label: '스키마와 표준 코드' },
+      { href: '/codegraph', icon: Code2,     label: '코드 지식 그래프' },
     ],
   },
   {
-    title: '객체 탐색 (Knowledge Graph · 25 클래스)',
-    items: [
-      // 고객 코어 (5)
-      { href: '/objects/customer',     icon: Users,          label: '고객 (Customer)' },
-      { href: '/objects/persona',      icon: BadgeCheck,     label: '페르소나 (Persona · 5 부서)' },
-      { href: '/objects/cluster',      icon: Layers,         label: '클러스터 (Cluster)' },
-      { href: '/objects/segment',      icon: Tag,            label: '세그먼트 (Segment)' },
-      { href: '/objects/member',       icon: Smartphone,     label: '멤버십 (Member)' },
-      // 행동 / 거래 (4)
-      { href: '/objects/fuel_transaction', icon: Fuel,         label: '주유 거래 (FuelTransaction)' },
-      { href: '/objects/app_event',        icon: Smartphone,   label: '앱 이벤트 (AppEvent)' },
-      { href: '/objects/survey_response',  icon: ClipboardList, label: '설문 응답 (SurveyResponse)' },
-      { href: '/objects/coupon_use',       icon: Gift,          label: '쿠폰 사용 (CouponUse)' },
-      // 마케팅 / 결제 (6)
-      { href: '/objects/campaign',           icon: Megaphone,     label: '캠페인 (Campaign)' },
-      { href: '/objects/coupon',             icon: Tag,           label: '쿠폰 (Coupon)' },
-      { href: '/objects/offer',              icon: Gift,          label: '오퍼 (Offer)' },
-      { href: '/objects/channel',            icon: PhoneCall,     label: '채널 (Channel)' },
-      { href: '/objects/campaign_sms',       icon: PhoneCall,     label: 'SMS 발송 (CampaignSms)' },
-      { href: '/objects/payment_method',     icon: CreditCard,    label: '결제 수단 (PaymentMethod)' },
-      // 주유소 / 가격 (3)
-      { href: '/objects/gas_station',  icon: Building2,  label: '주유소 (GasStation)' },
-      { href: '/objects/fuel_product', icon: Fuel,       label: '유종 (FuelProduct)' },
-      { href: '/objects/fuel_price',   icon: TrendingUp, label: '가격 시계열 (FuelPrice)' },
-      // 외부 / 컨텍스트 (5)
-      { href: '/objects/region',            icon: Map,         label: '지역 (Region · 시도/시군구)' },
-      { href: '/objects/term',              icon: ScrollText,  label: '약관 (Term)' },
-      { href: '/objects/term_agreement',    icon: ScrollText,  label: '약관 동의 (TermAgreement)' },
-      { href: '/objects/consumption_index', icon: Lightbulb,   label: '소비지수 (ConsumptionIndex)' },
-      { href: '/objects/weather_observation', icon: Cloud,     label: '기상 관측 (WeatherObservation)' },
-      // 시간 (1)
-      { href: '/objects/time_slot',         icon: Clock,       label: '시간대 (TimeSlot)' },
-      // D17 청사진 (1)
-      { href: '/objects/campaign_aggregation', icon: BarChart3, label: '캠페인 집계 (CampaignAggregation)' },
-    ],
+    // 25 classes in domain order (고객·회원, 행동·거래, 마케팅, 주유소·상품, 약관·외부).
+    title: '객체 탐색',
+    items: CLASSES.map((c) => ({
+      href: `/objects/${c.slug}`,
+      icon: c.icon,
+      label: c.ko,
+      hint: c.schema,
+    })),
   },
   {
-    title: '파이프라인 (Ops)',
+    title: '파이프라인',
     items: [
       { href: '/ops/resources', icon: Network,     label: '인프라 자원 상태' },
       { href: '/ops/ingest',    icon: Database,    label: '데이터 적재' },
@@ -103,60 +63,75 @@ const SECTIONS: Section[] = [
 ];
 
 function isActive(pathname: string, item: Item): boolean {
-  if (item.match) return item.match(pathname);
   if (item.href === '/') return pathname === '/';
   return pathname === item.href || pathname.startsWith(item.href + '/');
 }
 
+/** Three linked nodes — the product in one glyph. Flat, one colour. */
+function Mark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden className="shrink-0 text-ink-100">
+      <path d="M6 6.5 14 4.5M6 7.5l5.5 7M14.5 6l-2 8" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+      <circle cx="4.5" cy="7" r="2.5" fill="currentColor" />
+      <circle cx="15.5" cy="4" r="2" fill="currentColor" />
+      <circle cx="12" cy="15.5" r="2.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function Sidebar() {
   const pathname = usePathname() ?? '/';
+  const { active: persona } = useActivePersona();
+  // The scenarios the active department looks at first get a mark; the order
+  // of the list never changes, so a scenario stays where the eye expects it.
+  const first = new Set(topScenarios(persona));
+  const version = process.env.NEXT_PUBLIC_APP_VERSION;
+
   return (
-    <aside className="w-72 shrink-0 bg-ink-900 border-r border-ink-700 flex flex-col">
-      <div className="h-14 flex items-center justify-between px-5 border-b border-ink-700 gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 shrink-0 rounded-md bg-gradient-to-br from-accent-400 to-accent-600 flex items-center justify-center">
-            <Network className="w-4 h-4 text-ink-950" />
-          </div>
+    <aside className="w-64 shrink-0 bg-ink-975 border-r border-ink-700 flex flex-col">
+      <div className="h-14 shrink-0 flex items-center justify-between gap-2 pl-5 pr-3 border-b border-ink-700">
+        <div className="flex items-center gap-2 min-w-0">
+          <Mark />
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-ink-100 leading-tight truncate">Ontology GCC</div>
-            <div className="text-[10px] text-ink-400 leading-tight truncate font-mono">{process.env.NEXT_PUBLIC_APP_VERSION ?? 'v1.0.63'}</div>
+            <div className="text-sm font-semibold text-ink-100 leading-5 truncate">Ontology GCC</div>
+            <div className="text-2xs text-ink-500 leading-4 truncate">
+              M&amp;M본부 데모{version ? ` · ${version}` : ''}
+            </div>
           </div>
         </div>
         <CompanyLogo />
       </div>
 
-      <nav className="flex-1 overflow-y-auto py-3">
+      <nav className="flex-1 overflow-y-auto px-3 pb-4" aria-label="주 메뉴">
         {SECTIONS.map((section) => (
-          <div key={section.title} className="mb-4">
-            <div className="px-5 mb-1.5 text-[10px] uppercase tracking-wider text-ink-400 font-semibold">
-              {section.title}
-            </div>
-            <ul>
+          <div key={section.title}>
+            <div className="label px-2 pt-6 pb-2">{section.title}</div>
+            <ul className="space-y-0.5">
               {section.items.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(pathname, item);
+                const marked = section.title === '시나리오' && !!item.hint && first.has(item.hint);
                 return (
                   <li key={item.href}>
                     <Link
                       href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      title={marked ? `${personaLabel(persona)} 부서가 먼저 보는 시나리오` : undefined}
                       className={[
-                        'flex items-center gap-2.5 mx-2 px-3 py-2 rounded text-sm transition-colors',
+                        'flex items-center gap-2 h-8 px-2 rounded-md text-sm transition-colors',
                         active
-                          ? 'bg-accent-500/10 text-accent-200 ring-1 ring-accent-500/30'
-                          : 'text-ink-200 hover:bg-ink-800 hover:text-ink-100',
+                          ? 'bg-ink-800 text-ink-100 shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]'
+                          : 'text-ink-400 hover:bg-ink-900 hover:text-ink-100',
                       ].join(' ')}
                     >
-                      <Icon className={`w-4 h-4 ${active ? 'text-accent-400' : 'text-ink-400'}`} />
-                      <span className="flex-1">{item.label}</span>
-                      {item.badge && (
-                        <span className={[
-                          'text-[10px] font-mono px-1.5 py-0.5 rounded',
-                          active ? 'bg-accent-500/20 text-accent-300' : 'bg-ink-700 text-ink-300',
-                        ].join(' ')}>
-                          {item.badge}
+                      <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-ink-100' : 'text-ink-500'}`} strokeWidth={1.5} />
+                      <span className="flex-1 min-w-0 truncate">{item.label}</span>
+                      {marked && <span className="shrink-0 w-1 h-1 rounded-full bg-accent-400" aria-hidden />}
+                      {item.hint && (
+                        <span className={`shrink-0 font-mono text-2xs ${marked ? 'text-accent-300' : 'text-ink-500'}`}>
+                          {item.hint}
                         </span>
                       )}
-                      {active && <ChevronRight className="w-3 h-3 text-accent-400" />}
                     </Link>
                   </li>
                 );
@@ -166,11 +141,8 @@ export function Sidebar() {
         ))}
       </nav>
 
-      <div className="border-t border-ink-700 px-4 py-3">
-        <div className="flex items-center gap-2 text-[11px] text-ink-400">
-          <Sparkles className="w-3 h-3 text-accent-400 shrink-0" />
-          <span className="truncate">실 + 합성 + 외부 (KMA/현대카드/Opinet)</span>
-        </div>
+      <div className="border-t border-ink-700 px-5 py-3 text-2xs text-ink-500 truncate" title="실 코호트 + 합성 룩어라이크 + 외부 데이터 (Opinet, 기상청, 소비지수)">
+        실 코호트 + 합성 + 외부 (Opinet, 기상청)
       </div>
 
       <SidebarAuth />

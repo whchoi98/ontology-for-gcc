@@ -1,8 +1,11 @@
 'use client';
 
-/** 루트 layout의 사이드바·top-bar·FloatingChat을 경로별로 조건부 렌더링.
- *  /cally — 챗 전용 popup 창에서는 사이드바·플로팅 챗봇 모두 숨김 (clean chat UI).
- *  나머지 — 기본 3-zone (sidebar + 메인 컨텐츠 + 플로팅).
+/** Client-side chrome dispatcher.
+ *
+ *  Every route gets the sidebar, the page and the Cally launcher — except
+ *  `/cally` and its sub-paths. `/cally` is the chat-only surface FloatingChat
+ *  loads into a popup window (Firefox / Safari) or an in-page iframe modal
+ *  (Chromium), so it renders with no chrome at all.
  */
 import { usePathname } from 'next/navigation';
 import { Sidebar } from './Sidebar';
@@ -15,7 +18,6 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
   const isPopup = pathname === '/cally' || pathname.startsWith('/cally/');
 
   if (isPopup) {
-    // 사이드바·top-bar·플로팅 모두 없는 minimal shell. 챗 전용 popup 창에 적합.
     return <>{children}</>;
   }
 
@@ -23,8 +25,11 @@ export default function LayoutShell({ children }: { children: React.ReactNode })
     <>
       <div className="flex h-screen overflow-hidden">
         <Sidebar />
-        <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          <div className="flex items-center justify-end gap-3 px-6 h-12 bg-ink-950/85 backdrop-blur border-b border-ink-800/60 shrink-0">
+        <main className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
+          {/* Global controls float over the right end of the page's own
+              header row (PageHeader reserves the space), so there is one
+              56px header line instead of two stacked bars. */}
+          <div className="absolute top-0 right-6 z-30 h-14 flex items-center gap-2">
             <GuidedTour />
             <PersonaSwitch />
           </div>

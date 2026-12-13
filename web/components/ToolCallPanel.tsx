@@ -1,51 +1,58 @@
 'use client';
 
-/** Tool dispatch trace — 다크 테마. tool_call (→) / tool_result (←) 시간순. */
-type Call = {
-  tool_call?: string;
-  tool_result?: string;
-  input?: unknown;
-  output_summary?: string;
-};
+// The tool calls of one assistant turn, in call order: what was called, with
+// which input, and the start of what came back. The right pane of /chat.
 
-export default function ToolCallPanel({ calls }: { calls: Call[] }) {
+import { Check } from 'lucide-react';
+import { toolLabel, type ToolCall } from '@/lib/use-chat';
+
+export default function ToolCallPanel({
+  tools,
+  asked,
+}: {
+  tools: readonly ToolCall[];
+  /** A question has been sent in this conversation. */
+  asked: boolean;
+}) {
   return (
-    <aside className="border-l border-ink-700 pl-4">
-      <h2 className="text-sm font-semibold text-ink-100 mb-3 flex items-center gap-2">
-        <span>도구 호출 로그</span>
-        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-ink-800 border border-ink-700 text-ink-400">
-          {calls.length}건
-        </span>
-      </h2>
-      {calls.length === 0 && (
-        <p className="text-xs text-ink-500 italic">아직 도구 호출이 없습니다.</p>
+    <section aria-label="도구 호출">
+      <div className="mb-3 flex items-center gap-2">
+        <h2 className="text-sm font-medium text-ink-100">도구 호출</h2>
+        {tools.length > 0 && <span className="tag">{tools.length}건</span>}
+      </div>
+
+      {tools.length === 0 ? (
+        <p className="text-xs leading-5 text-ink-500">
+          {asked
+            ? '이 답변은 도구를 호출하지 않았습니다'
+            : '질문을 보내면 Cally가 호출한 도구와 입력, 결과가 순서대로 표시됩니다'}
+        </p>
+      ) : (
+        <ol className="space-y-2">
+          {tools.map((t, i) => (
+            <li key={i} className="card p-3">
+              <div className="flex items-center gap-2">
+                {t.done
+                  ? <Check className="h-4 w-4 shrink-0 text-ink-500" strokeWidth={1.5} aria-hidden />
+                  : <span className="live-dot mx-[5px]" aria-hidden />}
+                <span className="min-w-0 flex-1 truncate text-xs text-ink-100">{toolLabel(t.tool)}</span>
+                <span className="tag">{t.tool}</span>
+              </div>
+              {t.input !== undefined && (
+                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-2xs leading-4 text-ink-400">
+                  {JSON.stringify(t.input, null, 2)}
+                </pre>
+              )}
+              {t.summary && (
+                <p className="mt-2 break-all border-t border-ink-800 pt-2 font-mono text-2xs leading-4 text-ink-500">
+                  {t.summary}
+                </p>
+              )}
+              {!t.done && <p className="mt-2 text-2xs text-ink-500">실행 중</p>}
+            </li>
+          ))}
+        </ol>
       )}
-      <ul className="space-y-2">
-        {calls.map((c, i) => (
-          <li key={i} className="p-2 rounded border border-ink-700 bg-ink-900">
-            {c.tool_call && (
-              <div>
-                <div className="font-mono text-xs text-accent-300">→ {c.tool_call}</div>
-                {c.input !== undefined && (
-                  <pre className="text-[10px] text-ink-400 overflow-x-auto whitespace-pre-wrap break-all mt-1">
-                    {JSON.stringify(c.input, null, 2).slice(0, 200)}
-                  </pre>
-                )}
-              </div>
-            )}
-            {c.tool_result && (
-              <div className={c.tool_call ? 'mt-1' : ''}>
-                <div className="font-mono text-xs text-emerald-300">← {c.tool_result}</div>
-                {c.output_summary && (
-                  <pre className="text-[10px] text-ink-400 overflow-x-auto whitespace-pre-wrap break-all mt-1">
-                    {String(c.output_summary).slice(0, 200)}
-                  </pre>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-    </aside>
+    </section>
   );
 }

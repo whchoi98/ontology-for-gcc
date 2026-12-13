@@ -1,168 +1,194 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { CreditCard } from 'lucide-react';
-import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
-import InsightReport from '@/components/InsightReport';
-import PipelineChips, { phaseMeta, type PhaseChip } from '@/components/PipelineChips';
-import { streamSSE } from '@/lib/api-client';
-import { useActivePersona } from '@/lib/persona-context';
-import type { Persona } from '@/lib/types';
 
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
+// L — 결제·멤버십. Aggregates FuelTransaction by payment type × fuel grade ×
+// 시도 and writes a summary for the active department.
+//
+// This page is the reference for the scenario pages: one header row, a short
+// lead, a form with labelled fields and a run / stop button, the phases, the
+// figures, the table, the summary. See web/CLAUDE.md "Scenario page".
+
+import { useEffect, useState } from 'react';
+import { ScenarioHeader } from '@/components/ScenarioHeader';
+import { KpiStrip } from '@/components/KpiStrip';
+import InsightReport from '@/components/InsightReport';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
+import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel } from '@/lib/personas';
+import { FUEL_GRADES, SIDO, fuelGradeLabel } from '@/lib/standards';
+import { useSseRun } from '@/lib/use-sse-run';
+
+type Row = {
+  payment?: string | null;
+  grade?: string | null;
+  sido?: string | null;
+  tx?: number | null;
+  revenue?: number | null;
+  avg_price?: number | null;
 };
 
-type Row = { payment?: string; grade?: string; sido?: string; tx?: number; revenue?: number; avg_price?: number };
+type StreamData = { text?: string; matrix?: Row[]; summary?: string };
+
+/** The API returns at most this many combinations, by revenue. */
+const ROW_LIMIT = 100;
+
+const int = (v: number | null | undefined) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.round(v).toLocaleString('ko-KR') : '—';
 
 export default function PaymentPage() {
-  const { active, setActive } = useActivePersona();
+  const { active } = useActivePersona();
+  const run = useSseRun();
   const [grade, setGrade] = useState('');
   const [sido, setSido] = useState('');
   const [rows, setRows] = useState<Row[]>([]);
-  const [summary, setSummary] = useState<string>('');
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [hasRun, setHasRun] = useState(false);
+  const [summary, setSummary] = useState('');
 
-  async function go(g?: string, s?: string) {
-    const gg = g ?? grade; const ss = s ?? sido;
-    setLoading(true); setHasRun(true); setSummary(''); setRows([]); setPhases([]);
-    try {
-      for await (const ev of streamSSE<{ name?: string; count?: number; len?: number; desc?: string;
-                                          text?: string; channel?: string;
-                                          matrix?: Row[]; summary?: string }>(
-        '/api/payment/stream',
-        { persona_id: active, fuel_grade: gg || null, sido_nm: ss || null },
-      )) {
-        const d = ev.data ?? {};
-        if (ev.type === 'phase' && d.name) {
-          setPhases((q) => [...q, phaseMeta(d.name!, d)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          setSummary((s2) => s2 + d.text);
+  function analyze() {
+    setRows([]);
+    setSummary('');
+    void run.start<StreamData>(
+      '/payment/stream',
+      { persona_id: active, fuel_grade: grade || null, sido_nm: sido || null },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const text = ev.data.text;
+          setSummary((s) => s + text);
         } else if (ev.type === 'result') {
-          if (Array.isArray(d.matrix)) setRows(d.matrix);
-          if (typeof d.summary === 'string') setSummary(d.summary);
+          if (Array.isArray(ev.data.matrix)) setRows(ev.data.matrix);
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  // 부서 변경 시 자동 재분석 — 결과·요약 즉시 갱신.
+  // Runs on open and again when the department changes: the same matrix is
+  // summarised from that department's point of view.
   useEffect(() => {
-    setRows([]); setSummary(''); setPhases([]); setHasRun(false);
-    void go();
+    analyze();
+    // `analyze` reads the current filters; only a department change re-runs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 
   const totalTx = rows.reduce((a, r) => a + (r.tx ?? 0), 0);
-  const totalRev = rows.reduce((a, r) => a + (r.revenue ?? 0), 0);
+  const totalRevenue = rows.reduce((a, r) => a + (r.revenue ?? 0), 0);
+  const byPayment = new Map<string, number>();
+  for (const r of rows) {
+    if (r.payment) byPayment.set(r.payment, (byPayment.get(r.payment) ?? 0) + (r.tx ?? 0));
+  }
+  const top = [...byPayment.entries()].sort((a, b) => b[1] - a[1])[0];
+  const done = run.started && !run.running;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="L" title="결제·멤버십"
-        tech="결제수단 × 유종 × 시도 매트릭스 (139K 거래) + 멤버십 등급 분석" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">L. 결제·가격·채널 분석</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            결제수단 (credit·cash·app_pay·points) × 유종 × 시도 매트릭스를 집계해
-            거래수·매출·평균가를 한 화면에 보여줍니다. 부서 토글로 가중치 시점 변경.
-          </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <div className="flex flex-wrap gap-2 mb-4">
-          <select className="bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 outline-none focus:border-accent-500"
-            value={grade} onChange={(e) => setGrade(e.target.value)}>
-            <option value="">모든 유종</option>
-            <option value="regular">regular (휘발유)</option>
-            <option value="premium">premium (고급휘발유)</option>
-            <option value="diesel">diesel (경유)</option>
-            <option value="kerosene">kerosene (등유)</option>
-            <option value="lpg">lpg</option>
-          </select>
-          <input className="bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 outline-none focus:border-accent-500"
-            placeholder="시도 (선택, 예: 서울)" value={sido} onChange={(e) => setSido(e.target.value)} />
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <CreditCard className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-            {loading ? '분석 중...' : '재분석'}
-          </button>
-        </div>
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="L"
+        title="결제·멤버십"
+        tech="Neptune FuelTransaction × GasStation 집계 · Bedrock 요약"
+      />
 
-        <PipelineChips phases={phases} loading={loading} />
+      <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          주유 거래를 결제 수단, 유종, 시도 조합으로 집계해 거래 수, 매출, 평균 단가를 보여 줍니다.
+          부서를 바꾸면 같은 집계를 그 부서의 KPI 관점으로 다시 요약합니다.
+        </p>
 
-        <div className="mb-4 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
-            <div className="text-xs text-ink-400">총 거래</div>
-            <div className="text-2xl font-bold text-ink-100">{totalTx.toLocaleString()}</div>
-          </div>
-          <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
-            <div className="text-xs text-ink-400">총 매출</div>
-            <div className="text-2xl font-bold text-ink-100">
-              {(totalRev / 1e8).toFixed(1)}<span className="text-sm text-ink-400 ml-1">억원</span>
-            </div>
-          </div>
-          <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
-            <div className="text-xs text-ink-400">매트릭스 행</div>
-            <div className="text-2xl font-bold text-ink-100">{rows.length}</div>
-          </div>
-          <div className="rounded-lg border border-ink-700 bg-ink-900 p-3">
-            <div className="text-xs text-ink-400">필터</div>
-            <div className="text-sm text-ink-200 mt-1">
-              {grade || '전체 유종'} {sido && `· ${sido}`}
-            </div>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-ink-700 bg-ink-800 overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-ink-900 text-ink-300">
-              <tr>
-                <th className="text-left px-3 py-2 text-[11px]">결제</th>
-                <th className="text-left px-3 py-2 text-[11px]">유종</th>
-                <th className="text-left px-3 py-2 text-[11px]">시도</th>
-                <th className="text-right px-3 py-2 text-[11px]">거래수</th>
-                <th className="text-right px-3 py-2 text-[11px]">매출</th>
-                <th className="text-right px-3 py-2 text-[11px]">평균가</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, 80).map((r, i) => (
-                <tr key={i} className="border-t border-ink-700/50 text-ink-200">
-                  <td className="px-3 py-1.5 font-mono text-xs">{r.payment ?? '—'}</td>
-                  <td className="px-3 py-1.5">{r.grade ?? '—'}</td>
-                  <td className="px-3 py-1.5">{r.sido ?? '—'}</td>
-                  <td className="text-right px-3 py-1.5 font-mono text-xs">{r.tx?.toLocaleString?.() ?? 0}</td>
-                  <td className="text-right px-3 py-1.5 font-mono text-xs">{(r.revenue ?? 0).toLocaleString()}</td>
-                  <td className="text-right px-3 py-1.5 font-mono text-xs">{Math.round(r.avg_price ?? 0)}</td>
-                </tr>
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => { e.preventDefault(); analyze(); }}
+        >
+          <label className="block w-44">
+            <span className="label mb-1 block">유종</span>
+            <select className="field" value={grade} onChange={(e) => setGrade(e.target.value)}>
+              <option value="">전체</option>
+              {FUEL_GRADES.map((g) => (
+                <option key={g.value} value={g.value}>{g.label}</option>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </select>
+          </label>
+          <label className="block w-44">
+            <span className="label mb-1 block">시도</span>
+            <select className="field" value={sido} onChange={(e) => setSido(e.target.value)}>
+              <option value="">전국</option>
+              {SIDO.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+          <RunButton running={run.running} onStop={run.stop} label="분석" />
+        </form>
 
-        {(hasRun || loading) && (
-          <InsightReport title="결제·가격·채널 분석" scenarioCode="L"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['real:FuelTransaction', 'real:PaymentMethod', 'real:GasStation']}
-            summary={summary} loading={loading}
-            filenameBase={`payment-${active}`} />
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {done && !run.error && !run.stopped && rows.length === 0 && (
+          <p className="notice mt-4">조건에 맞는 거래가 없습니다. 유종이나 시도를 바꿔 보세요</p>
         )}
 
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">결제·멤버십</strong>은 FuelTransaction 노드 (139K 거래)를 결제수단·유종·시도 3차원으로 집계해
-            매트릭스를 만듭니다. PaymentMethod 노드 8종 (credit/cash/app_pay/points 등)과 결합해 채널별 매출 비중,
-            앱페이 사용 비율, 멤버십 등급별 평균 결제액 등을 분석합니다.
-          </p>
-        </div>
+        {rows.length > 0 && (
+          <>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  { label: '거래 수', value: int(totalTx), delta: '표에 나온 조합의 합계' },
+                  { label: '매출', value: `${(totalRevenue / 1e8).toFixed(1)}억 원`, delta: '표에 나온 조합의 합계' },
+                  { label: '조합 수', value: int(rows.length), delta: '결제 수단 × 유종 × 시도' },
+                  {
+                    label: '거래가 가장 많은 결제 수단',
+                    value: top ? top[0] : '—',
+                    delta: top ? `${int(top[1])}건` : undefined,
+                  },
+                ]}
+              />
+            </div>
+
+            <div className="card mt-4 overflow-x-auto">
+              <table className="table-plain">
+                <thead>
+                  <tr>
+                    <th>결제 수단</th>
+                    <th>유종</th>
+                    <th>시도</th>
+                    <th className="text-right">거래 수</th>
+                    <th className="text-right">매출 (원)</th>
+                    <th className="text-right">평균 단가 (원/L)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={`${r.payment}-${r.grade}-${r.sido}-${i}`}>
+                      <td className="font-mono text-xs">{r.payment ?? '—'}</td>
+                      <td>{fuelGradeLabel(r.grade)}</td>
+                      <td>{r.sido ?? '—'}</td>
+                      <td className="text-right font-mono text-xs">{int(r.tx)}</td>
+                      <td className="text-right font-mono text-xs">{int(r.revenue)}</td>
+                      <td className="text-right font-mono text-xs">{int(r.avg_price)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {rows.length >= ROW_LIMIT && (
+              <p className="mt-2 text-xs text-ink-500">
+                매출이 큰 순서로 {ROW_LIMIT}개 조합까지 보여 줍니다. 조건을 좁히면 나머지를 볼 수 있습니다
+              </p>
+            )}
+          </>
+        )}
+
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="결제·멤버십"
+              scenarioCode="L"
+              personaLabel={personaLabel(active)}
+              sources={['real:FuelTransaction', 'real:PaymentMethod', 'real:GasStation']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`payment-${active}`}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

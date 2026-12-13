@@ -49,21 +49,16 @@ async def {snake}_streaming(req: {pascal}Request):
 
 PAGE_TEMPLATE = """\
 // web/app/{slug}/page.tsx — 시나리오 {code}: {label}
-'use client';
-import {{ useState }} from 'react';
-import DataSourceBadge from '../../components/DataSourceBadge';
-import PersonaSwitchGcc from '../../components/PersonaSwitchGcc';
+// Skeleton only. Follow web/app/payment/page.tsx and web/CLAUDE.md when filling it in.
+import {{ ScenarioHeader }} from '@/components/ScenarioHeader';
 
 export default function {pascal}Page() {{
-  const [persona, setPersona] = useState('marketing');
   return (
-    <div className='p-8 max-w-6xl mx-auto'>
-      <h1 className='text-2xl font-bold mb-2'>{code}. {label}</h1>
-      <div className='flex items-center gap-3 mb-4'>
-        <PersonaSwitchGcc value={{persona}} onChange={{setPersona}}/>
-        <DataSourceBadge source='real'/><DataSourceBadge source='synthetic'/>
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader scenario="{code}" title="{label}" tech="" />
+      <div className="mx-auto w-full max-w-4xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">아직 구현하지 않은 시나리오입니다</p>
       </div>
-      <div className='border rounded p-4 bg-slate-50'>본 시나리오는 task 4.x에서 본격 구현됩니다.</div>
     </div>
   );
 }}

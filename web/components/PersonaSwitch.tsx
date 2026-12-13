@@ -1,82 +1,69 @@
 'use client';
 
-// Global persona-switch widget rendered top-right of layout.
-// GCC M&M본부 5 부서 (마케팅/고객전략/데이터·AI/CRM·회원사업/리테일영업).
-// PERSONA_REGISTRY (api/services/persona.py) SSOT와 일치.
+// Global persona switch, top-right of every page (floated over the page
+// header by LayoutShell). The five departments come from lib/personas.ts —
+// no API call.
 
 import { useRef, useState } from 'react';
-import { ChevronDown, UserCheck } from 'lucide-react';
+import { Check, ChevronDown } from 'lucide-react';
 import { useActivePersona } from '@/lib/persona-context';
-import type { Persona } from '@/lib/types';
-
-const PERSONAS: { id: Persona; label: string; emoji: string }[] = [
-  { id: 'marketing',  label: '마케팅',         emoji: '📢' },
-  { id: 'strategy',   label: '고객전략',       emoji: '🎯' },
-  { id: 'data-ai',    label: '데이터·AI',     emoji: '🧪' },
-  { id: 'crm',        label: 'CRM·회원사업', emoji: '💳' },
-  { id: 'retail-ops', label: '리테일영업',    emoji: '⛽' },
-];
-
-const PERSONA_LABEL: Record<Persona, string> = {
-  'marketing':  '마케팅',
-  'strategy':   '고객전략',
-  'data-ai':    '데이터·AI',
-  'crm':        'CRM·회원사업',
-  'retail-ops': '리테일영업',
-};
+import { PERSONAS, personaMeta } from '@/lib/personas';
 
 export function PersonaSwitch() {
   const { active, setActive } = useActivePersona();
   const [open, setOpen] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
 
+  const current = personaMeta(active);
+  const CurrentIcon = current.icon;
+
+  // Close when focus leaves the widget (outside click, Tab away).
   const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
     if (!popRef.current?.contains(e.relatedTarget as Node)) setOpen(false);
   };
 
   return (
-    <div className="relative" ref={popRef} onBlur={handleBlur}>
+    <div
+      className="relative"
+      ref={popRef}
+      onBlur={handleBlur}
+      onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}
+    >
       <button
+        type="button"
         onClick={() => setOpen((o) => !o)}
-        className={[
-          'flex items-center gap-2 px-3 py-1.5 rounded-md border text-xs font-medium transition',
-          active !== 'marketing'
-            ? 'border-orange-500/40 bg-orange-500/10 text-orange-200 hover:bg-orange-500/15'
-            : 'border-ink-700 bg-ink-800 text-ink-300 hover:border-ink-600',
-        ].join(' ')}
+        aria-expanded={open}
+        aria-haspopup="true"
+        aria-label={`부서 선택, 현재 ${current.label}`}
+        className="btn btn-secondary btn-sm"
       >
-        <UserCheck className="w-3.5 h-3.5" />
-        <span className="max-w-[140px] truncate">
-          {PERSONA_LABEL[active]}
-        </span>
-        <ChevronDown className={`w-3 h-3 transition ${open ? 'rotate-180' : ''}`} />
+        <CurrentIcon strokeWidth={1.5} />
+        <span className="max-w-36 truncate">{current.label}</span>
+        <ChevronDown strokeWidth={1.5} className={`text-ink-500 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-[240px] rounded-lg border border-ink-700 bg-ink-900 shadow-xl shadow-black/50 z-50 overflow-hidden">
-          <div className="py-1">
-            {PERSONAS.map((p) => {
-              const isActive = active === p.id;
-              return (
-                <button
-                  key={p.id}
-                  onClick={() => { setActive(p.id); setOpen(false); }}
-                  className={[
-                    'w-full text-left px-3 py-2 text-xs flex items-center gap-2.5 transition',
-                    isActive
-                      ? 'bg-orange-500/15 text-orange-200'
-                      : 'text-ink-300 hover:bg-ink-800',
-                  ].join(' ')}
-                >
-                  <span className="text-base leading-none">{p.emoji}</span>
-                  <span className="flex-1">{p.label}</span>
-                  {isActive && (
-                    <span className="text-[10px] font-mono text-orange-300">active</span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        <div className="pop-in absolute right-0 top-full mt-2 w-64 p-1 rounded-lg border border-ink-700 bg-ink-900 shadow-[0_8px_24px_rgb(0_0_0/0.4)] z-50">
+          {PERSONAS.map((p) => {
+            const isActive = active === p.id;
+            const Icon = p.icon;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => { setActive(p.id); setOpen(false); }}
+                className={[
+                  'w-full h-8 px-2 rounded-md text-left text-sm flex items-center gap-2 transition-colors',
+                  isActive ? 'bg-ink-800 text-ink-100' : 'text-ink-400 hover:bg-ink-800 hover:text-ink-100',
+                ].join(' ')}
+              >
+                <Icon className="w-4 h-4 shrink-0 text-ink-500" strokeWidth={1.5} />
+                <span className="flex-1 truncate">{p.label}</span>
+                <span className="shrink-0 font-mono text-2xs text-ink-500">{p.priority.slice(0, 3).join(' ')}</span>
+                {isActive && <Check className="w-4 h-4 shrink-0 text-accent-300" strokeWidth={1.5} aria-label="선택됨" />}
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

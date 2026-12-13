@@ -1,189 +1,285 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Megaphone } from 'lucide-react';
-import ChartImage from '@/components/ChartImage';
-import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
-import InsightReport from '@/components/InsightReport';
-import PipelineChips, { phaseMeta, type PhaseChip } from '@/components/PipelineChips';
-import { streamSSE } from '@/lib/api-client';
-import { useActivePersona } from '@/lib/persona-context';
-import type { Persona } from '@/lib/types';
 
-type RoiOut = {
-  projected_conversion?: number; baseline_roi_pct?: number; note?: string;
-  chart_png_b64?: string; segment_id?: string; coupon_amt?: number; duration_days?: number;
+// G — 캠페인 ROI. /campaign-roi/stream reads the average conversion rate and
+// the average ROI over all CampaignAggregation nodes, scales the conversion
+// rate by the coupon amount, draws a distribution around that estimate and
+// writes a summary for the active department.
+//
+// The estimate depends on the coupon amount only. The segment and the
+// duration are echoed back and handed to the summary as conditions; the lead
+// says so, because the form would otherwise suggest they change the figure.
+// The response's `note` is not shown: it names a method the API does not run.
+// CampaignAggregation is labelled synthetic: data/synthetic/campaign_aggr.py
+// rebuilds it from coupon and SMS facts with an estimated revenue and cost.
+//
+// A department change clears the result: the summary on screen was written
+// for the previous department.
+
+import { useCallback, useEffect, useState } from 'react';
+import { ScenarioHeader } from '@/components/ScenarioHeader';
+import ChartImage from '@/components/ChartImage';
+import { KpiStrip } from '@/components/KpiStrip';
+import InsightReport from '@/components/InsightReport';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
+import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel } from '@/lib/personas';
+import type { Persona } from '@/lib/types';
+import { useSseRun } from '@/lib/use-sse-run';
+
+type StreamData = {
+  text?: string;
+  projected_conversion?: number | null;
+  baseline_roi_pct?: number | null;
+  segment_id?: string | null;
+  coupon_amt?: number | null;
+  duration_days?: number | null;
+  chart_png_b64?: string | null;
   summary?: string;
 };
-type Sample = { label: string; amt: number; seg: string; days: number; persona: Persona };
 
-const SAMPLES: Sample[] = [
-  { persona: 'marketing',  amt: 1000, seg: 'seg-001', days: 30, label: '쿠폰 1,000원 × 30일 (기본)' },
-  { persona: 'marketing',  amt: 3000, seg: 'seg-vip', days: 14, label: 'VIP 3,000원 × 14일 단기' },
-  { persona: 'marketing',  amt: 500,  seg: 'seg-002', days: 60, label: '소액 500원 × 60일 장기' },
-  { persona: 'strategy',   amt: 2000, seg: 'seg-loyal', days: 30, label: '충성 고객 2,000원 × 30일' },
-  { persona: 'strategy',   amt: 1500, seg: 'seg-churn', days: 21, label: 'churn 위험 1,500원' },
-  { persona: 'strategy',   amt: 1000, seg: 'seg-new', days: 45, label: '신규 가입 1,000원 × 45일' },
-  { persona: 'data-ai',    amt: 1000, seg: 'seg-001', days: 30, label: 'baseline A/B 시뮬' },
-  { persona: 'data-ai',    amt: 5000, seg: 'seg-001', days: 30, label: '한계 효용 — 고액 5,000원' },
-  { persona: 'data-ai',    amt: 1000, seg: 'seg-001', days: 7,  label: '단기 1주 시뮬' },
-  { persona: 'crm',        amt: 1000, seg: 'seg-plcc', days: 30, label: 'PLCC 보유자 1,000원' },
-  { persona: 'crm',        amt: 2000, seg: 'seg-black', days: 30, label: 'Black 등급 2,000원' },
-  { persona: 'crm',        amt: 800,  seg: 'seg-silver', days: 30, label: 'Silver 등급 800원' },
-  { persona: 'retail-ops', amt: 1000, seg: 'seg-seoul', days: 30, label: '서울 권역 1,000원' },
-  { persona: 'retail-ops', amt: 1500, seg: 'seg-self', days: 21, label: '셀프 주유소 1,500원' },
-  { persona: 'retail-ops', amt: 1000, seg: 'seg-region', days: 30, label: '권역 광역 캠페인' },
-];
+type Sample = { amount: number; segment: string; days: number; label: string };
 
-const PERSONA_TONE: Record<Persona, string> = {
-  marketing: 'border-blue-500/50 bg-blue-500/15 text-blue-200',
-  strategy: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  'data-ai': 'border-amber-500/50 bg-amber-500/15 text-amber-200',
-  crm: 'border-rose-500/50 bg-rose-500/15 text-rose-200',
-  'retail-ops': 'border-violet-500/50 bg-violet-500/15 text-violet-200',
+// Segment ids and names as the graph has them (seg-001 … seg-020, read
+// through /objects/segment).
+const SAMPLES: Record<Persona, Sample[]> = {
+  marketing: [
+    { amount: 1000, segment: 'seg-001', days: 30, label: '고급휘발유 충성 세그먼트에 1,000원, 30일' },
+    { amount: 3000, segment: 'seg-014', days: 14, label: 'VIP 세그먼트에 3,000원, 14일' },
+    { amount: 500, segment: 'seg-002', days: 60, label: '주말 장거리 세그먼트에 500원, 60일' },
+  ],
+  strategy: [
+    { amount: 2000, segment: 'seg-001', days: 30, label: '고급휘발유 충성 세그먼트에 2,000원, 30일' },
+    { amount: 1500, segment: 'seg-012', days: 21, label: '앱 비활성 세그먼트에 1,500원, 21일' },
+    { amount: 1000, segment: 'seg-004', days: 45, label: '신규 가입 세그먼트에 1,000원, 45일' },
+  ],
+  'data-ai': [
+    { amount: 1000, segment: 'seg-001', days: 30, label: '기준 조건 1,000원, 30일' },
+    { amount: 5000, segment: 'seg-001', days: 30, label: '고액 쿠폰 5,000원, 30일' },
+    { amount: 1000, segment: 'seg-001', days: 7, label: '단기 1,000원, 7일' },
+  ],
+  crm: [
+    { amount: 1000, segment: 'seg-003', days: 30, label: 'PLCC 미보유 세그먼트에 1,000원, 30일' },
+    { amount: 2000, segment: 'seg-013', days: 30, label: 'KIXX 멤버 세그먼트에 2,000원, 30일' },
+    { amount: 800, segment: 'seg-010', days: 30, label: '쿠폰 사용 활발 세그먼트에 800원, 30일' },
+  ],
+  'retail-ops': [
+    { amount: 1000, segment: 'seg-008', days: 30, label: '도시 출퇴근 세그먼트에 1,000원, 30일' },
+    { amount: 1500, segment: 'seg-018', days: 21, label: '셀프 선호 세그먼트에 1,500원, 21일' },
+    { amount: 1000, segment: 'seg-019', days: 30, label: '풀서비스 선호 세그먼트에 1,000원, 30일' },
+  ],
 };
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
-};
+
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const int = (v: number | null | undefined) => (isNum(v) ? Math.round(v).toLocaleString('ko-KR') : '—');
+
+const percent = (v: number | null | undefined) => (isNum(v) ? `${v.toFixed(2)}%` : '—');
+
+/** A whole number typed into a field, or null when it is not one. An empty
+ *  number field must not reach the API as `null`. */
+function wholeNumber(text: string): number | null {
+  const t = text.trim();
+  return /^\d+$/.test(t) ? Number(t) : null;
+}
 
 export default function CampaignRoiPage() {
-  const { active, setActive } = useActivePersona();
-  const [amt, setAmt] = useState(1000);
-  const [seg, setSeg] = useState('seg-001');
-  const [days, setDays] = useState(30);
-  const [out, setOut] = useState<RoiOut | null>(null);
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [loading, setLoading] = useState(false);
+  const { active } = useActivePersona();
+  const run = useSseRun();
+  const { reset } = run;
+  const [amount, setAmount] = useState('1000');
+  const [segment, setSegment] = useState('seg-001');
+  const [days, setDays] = useState('30');
+  const [result, setResult] = useState<StreamData | null>(null);
+  const [summary, setSummary] = useState('');
 
-  useEffect(() => { setOut(null); setPhases([]); }, [active]);
+  const clear = useCallback(() => {
+    setResult(null);
+    setSummary('');
+  }, []);
 
-  async function go(a?: number, s?: string, d?: number) {
-    const aa = a ?? amt; const ss = s ?? seg; const dd = d ?? days;
-    setLoading(true); setOut(null); setPhases([]);
-    const acc: RoiOut = {};
-    try {
-      for await (const ev of streamSSE<{ name?: string; count?: number; len?: number; desc?: string;
-                                          text?: string; channel?: string } & RoiOut>(
-        '/api/campaign-roi/stream',
-        { coupon_amt: aa, target_segment_id: ss, duration_days: dd, persona_id: active },
-      )) {
-        const dd2 = ev.data ?? {};
-        if (ev.type === 'phase' && dd2.name) {
-          setPhases((q) => [...q, phaseMeta(dd2.name!, dd2)]);
-        } else if (ev.type === 'delta' && typeof dd2.text === 'string') {
-          acc.summary = (acc.summary ?? '') + dd2.text;
-          setOut({ ...acc });
+  useEffect(() => {
+    clear();
+    reset();
+  }, [active, clear, reset]);
+
+  const amountValue = wholeNumber(amount);
+  const daysValue = wholeNumber(days);
+  const valid = amountValue !== null && daysValue !== null && daysValue >= 1 && segment.trim() !== '';
+
+  function simulate(couponAmt: number, segmentId: string, durationDays: number) {
+    clear();
+    void run.start<StreamData>(
+      '/campaign-roi/stream',
+      {
+        coupon_amt: couponAmt,
+        target_segment_id: segmentId,
+        duration_days: durationDays,
+        persona_id: active,
+      },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const chunk = ev.data.text;
+          setSummary((s) => s + chunk);
         } else if (ev.type === 'result') {
-          Object.assign(acc, dd2);
-          setOut({ ...acc });
+          setResult(ev.data);
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  const filtered = SAMPLES.filter((s) => s.persona === active);
+  const conversion = result?.projected_conversion;
+  const chart = typeof result?.chart_png_b64 === 'string' ? result.chart_png_b64 : '';
+  const done = run.started && !run.running;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="G" title="캠페인 ROI 시뮬"
-        tech="Bayesian 분포 시뮬 + SMS 발송 효율 + baseline 대비 uplift + matplotlib chart" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">G. 캠페인 ROI 시뮬레이터</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            쿠폰 금액·타겟 세그먼트·기간을 입력하면 Bayesian 분포 시뮬로
-            <span className="text-accent-300 font-semibold"> projected_conversion (전환률)</span>과
-            <span className="text-accent-300 font-semibold"> baseline ROI</span>를 계산합니다.
-            상단 부서 페르소나가 KPI 가중치를 결정합니다.
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="G"
+        title="캠페인 ROI"
+        tech="Neptune CampaignAggregation 평균 · 쿠폰 금액 배수 · matplotlib 분포 차트 · Bedrock 요약"
+      />
+
+      <div className="mx-auto w-full max-w-4xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          과거 캠페인 집계의 평균 전환율에 쿠폰 금액에 따른 배수를 곱해 예상 전환율을 계산하고,
+          과거 캠페인의 평균 ROI와 함께 보여 줍니다. 세그먼트와 기간은 계산에 쓰이지 않고 요약의
+          조건으로 전달됩니다.
+        </p>
+
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid && amountValue !== null && daysValue !== null) {
+              simulate(amountValue, segment.trim(), daysValue);
+            }
+          }}
+        >
+          <label className="block w-36">
+            <span className="label mb-1 block">쿠폰 금액 (원)</span>
+            <input
+              className="field font-mono"
+              inputMode="numeric"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+          <label className="block w-36">
+            <span className="label mb-1 block">세그먼트</span>
+            <input
+              className="field font-mono"
+              value={segment}
+              onChange={(e) => setSegment(e.target.value)}
+              placeholder="seg-001"
+            />
+          </label>
+          <label className="block w-28">
+            <span className="label mb-1 block">기간 (일)</span>
+            <input
+              className="field font-mono"
+              inputMode="numeric"
+              value={days}
+              onChange={(e) => setDays(e.target.value)}
+            />
+          </label>
+          <RunButton running={run.running} onStop={run.stop} label="시뮬레이션" disabled={!valid} />
+        </form>
+        {!valid && (
+          <p className="mt-2 text-xs text-ink-500">
+            쿠폰 금액은 0 이상, 기간은 1 이상의 정수로 입력하고 세그먼트를 비우지 않습니다
           </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <div className="flex flex-wrap gap-3 items-end mb-4">
-          <label className="text-sm text-ink-300">쿠폰액
-            <input type="number" value={amt} onChange={(e) => setAmt(parseInt(e.target.value, 10))}
-              className="ml-2 bg-ink-800 border border-ink-700 rounded-md px-2 py-1 w-28 text-ink-100 text-sm" />
-          </label>
-          <label className="text-sm text-ink-300">세그먼트
-            <input value={seg} onChange={(e) => setSeg(e.target.value)}
-              className="ml-2 bg-ink-800 border border-ink-700 rounded-md px-2 py-1 w-32 text-ink-100 text-sm" />
-          </label>
-          <label className="text-sm text-ink-300">기간(일)
-            <input type="number" value={days} onChange={(e) => setDays(parseInt(e.target.value, 10))}
-              className="ml-2 bg-ink-800 border border-ink-700 rounded-md px-2 py-1 w-20 text-ink-100 text-sm" />
-          </label>
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <Megaphone className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-            {loading ? '시뮬레이션 중...' : '시뮬'}
-          </button>
+        )}
+
+        <div className="mt-4">
+          <h2 className="label mb-2">예시</h2>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {SAMPLES[active].map((s) => (
+              <button
+                key={`${s.amount}-${s.segment}-${s.days}`}
+                type="button"
+                className="chip"
+                onClick={() => {
+                  setAmount(String(s.amount));
+                  setSegment(s.segment);
+                  setDays(String(s.days));
+                  simulate(s.amount, s.segment, s.days);
+                }}
+              >
+                <span className="min-w-0 flex-1">{s.label}</span>
+                <span className="id-tag shrink-0">{s.segment}</span>
+              </button>
+            ))}
+          </div>
         </div>
 
-        <PipelineChips phases={phases} loading={loading} />
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
 
-        {!out && !loading && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">
-              {PERSONA_LABEL[active]} 부서 추천 — 클릭 즉시 시뮬
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {done && !run.error && !run.stopped && !result && (
+          <p className="notice mt-4">시뮬레이션 결과를 받지 못했습니다. 다시 실행해 주세요</p>
+        )}
+
+        {result && (
+          <>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  {
+                    label: '예상 전환율',
+                    value: isNum(conversion) ? percent(conversion * 100) : '—',
+                    delta: '과거 평균 전환율 × 쿠폰 금액 배수',
+                  },
+                  {
+                    label: '과거 캠페인 평균 ROI',
+                    value: percent(result.baseline_roi_pct),
+                    delta: '캠페인 집계 전체의 평균',
+                  },
+                  {
+                    label: '쿠폰 금액',
+                    value: isNum(result.coupon_amt) ? `${int(result.coupon_amt)}원` : '—',
+                    delta: isNum(result.duration_days) ? `기간 ${int(result.duration_days)}일` : undefined,
+                  },
+                ]}
+              />
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {filtered.map((s, i) => (
-                <button key={i} type="button" disabled={loading}
-                  onClick={() => { setAmt(s.amt); setSeg(s.seg); setDays(s.days); void go(s.amt, s.seg, s.days); }}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-ink-700 bg-ink-900 hover:border-accent-500/60 hover:bg-ink-800 transition">
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${PERSONA_TONE[s.persona]}`}>
-                    {PERSONA_LABEL[s.persona]}
-                  </span>
-                  <span className="text-sm text-ink-200 leading-snug group-hover:text-accent-200">{s.label}</span>
-                </button>
-              ))}
-            </div>
+            <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-500">
+              대상 세그먼트
+              {result.segment_id ? <span className="id-tag">{result.segment_id}</span> : '—'}
+            </p>
+          </>
+        )}
+
+        {(run.running || chart) && (
+          <section className="mt-4" aria-labelledby="roi-chart">
+            <h2 id="roi-chart" className="label h-6">전환율 분포</h2>
+            <ChartImage base64Png={chart || undefined} alt="예상 전환율 주변의 분포" loading={run.running} />
+            {chart && (
+              <p className="mt-2 text-xs leading-5 text-ink-500">
+                예상 전환율을 중심으로 정규분포에서 뽑은 표본의 히스토그램입니다. 실제 캠페인 결과의 분포가 아닙니다
+              </p>
+            )}
+          </section>
+        )}
+        {done && !run.error && !run.stopped && result && !chart && (
+          <p className="notice mt-4">차트를 그리지 못했습니다. 수치와 요약은 그대로 볼 수 있습니다</p>
+        )}
+
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="캠페인 ROI"
+              scenarioCode="G"
+              personaLabel={personaLabel(active)}
+              sources={['synthetic:CampaignAggregation']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`campaign-roi-${active}`}
+            />
           </div>
         )}
-
-        {out && (
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-            <div className="rounded-lg border border-ink-700 bg-ink-800 p-4 space-y-3">
-              <div>
-                <div className="text-xs text-ink-400">예상 전환률</div>
-                <div className="text-3xl font-bold text-accent-300">
-                  {((out.projected_conversion ?? 0) * 100).toFixed(2)}%
-                </div>
-              </div>
-              <div>
-                <div className="text-xs text-ink-400">baseline ROI</div>
-                <div className="text-2xl font-bold text-ink-100">{out.baseline_roi_pct ?? 0}%</div>
-              </div>
-              <div className="pt-2 border-t border-ink-700/50 text-xs text-ink-400">
-                <div>seg <span className="font-mono text-ink-300">{out.segment_id}</span></div>
-                <div>쿠폰 <span className="font-mono text-ink-300">{out.coupon_amt}원 × {out.duration_days}일</span></div>
-                {out.note && <div className="mt-1 italic text-ink-400">{out.note}</div>}
-              </div>
-            </div>
-            <ChartImage base64Png={out.chart_png_b64} />
-          </div>
-        )}
-
-        {(out || loading) && (
-          <InsightReport title="캠페인 ROI 시뮬" scenarioCode="G"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['synthetic:CampaignSim', 'real:CampaignAggregation']}
-            summary={out?.summary} loading={loading}
-            filenameBase={`campaign-roi-${active}`} />
-        )}
-
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">캠페인 ROI 시뮬</strong>은 쿠폰액 × 타겟 세그먼트 × 기간을 입력으로 받아
-            과거 SMS 캠페인 결과의 Bayesian 사후 분포에서 sample을 추출 → 평균 전환률과 confidence 분포를 차트로 보여줍니다.
-            baseline ROI는 동일 세그먼트의 무캠페인 기간 매출 대비 uplift입니다. 마케팅 의사결정 직전 실험 비용 추정에 사용.
-          </p>
-        </div>
       </div>
     </div>
   );

@@ -1,427 +1,410 @@
 'use client';
 
-// 코드 지식 그래프 — web/public/codegraph/ 안의 graphify 결과 정적 자산을 임베드.
-// 빌드: `graphify update . --force && cp graphify-out/* web/public/codegraph/`
-// (AST-only, 빌드 시 LLM 호출 없음)
-//
-// retail /codegraph 패턴 그대로 — manifest stats, community labels/meta optional,
-// fullscreen iframe, side panel community list.
+// Code knowledge graph: the graphify output for this repository, embedded as
+// an iframe next to a searchable list of its communities. No API calls. The
+// static files under /codegraph (web/public/codegraph) are read directly:
+// graph.html is the viewer, graph.json gives the counts and the build commit,
+// community_meta.json (community_labels.json as fallback) gives the list and
+// manifest.json the number of source files.
+// Rebuild with scripts/refresh_codegraph.sh.
 
-import { useEffect, useMemo, useState } from 'react';
-import { ExternalLink, FileText, Code2, Maximize2, Minimize2, Tag } from 'lucide-react';
-
-interface Manifest {
-  total_nodes?: number;
-  total_edges?: number;
-  total_communities?: number;
-  generated_at?: string;
-  source_commit?: string;
-  files_processed?: number;
-  [k: string]: unknown;
-}
-
-type CommunityLabels = Record<string, string>;
-
-type CommunityMeta = {
-  label: string;
-  description: string;
-  key_concepts: string[];
-  top_files: string[];
-  node_count: number;
-};
-
-type CommunityMetaMap = Record<string, CommunityMeta>;
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Braces, ChevronDown, ChevronRight, ExternalLink, FileText, Maximize2, Minimize2, PanelRight,
+} from 'lucide-react';
+import { PageHeader } from '@/components/PageHeader';
 
 const STATIC_BASE = '/codegraph';
+const FILTER_MAX = 100;
+
+// The parts of graphify's graph.json this page reads.
+interface GraphFile {
+  nodes?: { community?: string | number | null }[];
+  links?: unknown[];
+  built_at_commit?: string;
+}
+
+// community_meta.json: written by scripts/label_codegraph_communities.py.
+interface CommunityMeta {
+  label?: string;
+  description?: string;
+  key_concepts?: string[];
+  top_files?: string[];
+  node_count?: number;
+}
+
+interface Community {
+  cid: string;
+  label: string;
+  description: string;
+  concepts: string[];
+  files: string[];
+  /** Nodes in the community; null until graph.json says (labels-only fallback). */
+  size: number | null;
+}
+
+type Graph =
+  | { state: 'loading' | 'failed' }
+  | { state: 'ready'; nodes: number | null; edges: number | null; commit: string | null; sizes: Map<string, number> };
+
+type Communities =
+  | { state: 'loading' | 'failed' }
+  | { state: 'ready'; items: Community[] };
+
+const num = (v: number) => v.toLocaleString('ko-KR');
 
 export default function CodeGraphPage() {
-  const [manifest, setManifest] = useState<Manifest | null>(null);
-  const [manifestError, setManifestError] = useState<string | null>(null);
-  // retail/mfg 패턴 — inline 뷰가 default. 전체화면은 명시적 토글.
+  const [graph, setGraph] = useState<Graph>({ state: 'loading' });
+  const [communities, setCommunities] = useState<Communities>({ state: 'loading' });
+  const [fileCount, setFileCount] = useState<number | null>(null);
+  const [viewerMissing, setViewerMissing] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-  const [communityLabels, setCommunityLabels] = useState<CommunityLabels | null>(null);
-  const [communityMeta, setCommunityMeta] = useState<CommunityMetaMap | null>(null);
-  const [communitySizes, setCommunitySizes] = useState<Record<string, number>>({});
-  // 커뮤니티 패널 default-open — Sonnet 4.6 분석 결과 (label/description/
-  // key_concepts/대표파일)가 그래프 옆에 즉시 보임.
-  const [showCommunityPanel, setShowCommunityPanel] = useState(true);
+  const [showList, setShowList] = useState(true);
 
   useEffect(() => {
-    fetch(`${STATIC_BASE}/manifest.json`, { cache: 'no-store' })
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`${r.status}`);
-        return r.json();
-      })
-      .then((d) => setManifest(d as Manifest))
-      .catch((e) => setManifestError(String(e)));
+    const ctrl = new AbortController();
+    const live = () => !ctrl.signal.aborted;
+    const getJson = async <T,>(file: string): Promise<T> => {
+      const r = await fetch(`${STATIC_BASE}/${file}`, { signal: ctrl.signal });
+      if (!r.ok) throw new Error(`${file}: ${r.status}`);
+      return (await r.json()) as T;
+    };
 
-    fetch(`${STATIC_BASE}/community_labels.json`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d) setCommunityLabels(d as CommunityLabels); })
-      .catch(() => { /* optional asset */ });
-
-    fetch(`${STATIC_BASE}/community_meta.json`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (d) setCommunityMeta(d as CommunityMetaMap); })
-      .catch(() => { /* optional asset; falls back to labels-only mode */ });
-
-    fetch(`${STATIC_BASE}/graph.json`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
+    getJson<GraphFile>('graph.json')
       .then((g) => {
-        if (!g?.nodes) return;
-        const sizes: Record<string, number> = {};
-        for (const n of g.nodes) {
-          const c = String(n.community ?? '');
-          if (c) sizes[c] = (sizes[c] ?? 0) + 1;
+        if (!live()) return;
+        const sizes = new Map<string, number>();
+        for (const n of Array.isArray(g.nodes) ? g.nodes : []) {
+          if (n?.community === null || n?.community === undefined) continue;
+          const cid = String(n.community);
+          sizes.set(cid, (sizes.get(cid) ?? 0) + 1);
         }
-        setCommunitySizes(sizes);
+        setGraph({
+          state: 'ready',
+          nodes: Array.isArray(g.nodes) ? g.nodes.length : null,
+          edges: Array.isArray(g.links) ? g.links.length : null,
+          commit: typeof g.built_at_commit === 'string' && g.built_at_commit ? g.built_at_commit : null,
+          sizes,
+        });
       })
-      .catch(() => { /* graph.json optional */ });
+      .catch(() => { if (live()) setGraph({ state: 'failed' }); });
+
+    // Full metadata first; the plain {id: label} map if that file is missing.
+    getJson<Record<string, CommunityMeta>>('community_meta.json')
+      .then((meta) => Object.entries(meta).map(([cid, m]): Community => ({
+        cid,
+        label: typeof m?.label === 'string' && m.label ? m.label : cid,
+        description: typeof m?.description === 'string' ? m.description : '',
+        concepts: Array.isArray(m?.key_concepts) ? m.key_concepts.map(String) : [],
+        files: Array.isArray(m?.top_files) ? m.top_files.map(String) : [],
+        size: typeof m?.node_count === 'number' ? m.node_count : null,
+      })))
+      .catch(() => getJson<Record<string, string>>('community_labels.json')
+        .then((labels) => Object.entries(labels).map(([cid, label]): Community => ({
+          cid, label: String(label), description: '', concepts: [], files: [], size: null,
+        }))))
+      .then((items) => { if (live()) setCommunities({ state: 'ready', items }); })
+      .catch(() => { if (live()) setCommunities({ state: 'failed' }); });
+
+    // graphify's manifest is one {mtime, hash} entry per source file. Optional.
+    getJson<Record<string, unknown>>('manifest.json')
+      .then((m) => {
+        if (!live()) return;
+        const files = Object.values(m).filter((v) => typeof v === 'object' && v !== null && 'hash' in v).length;
+        if (files > 0) setFileCount(files);
+      })
+      .catch(() => { /* the count is left out */ });
+
+    // The viewer itself. A missing file would otherwise load the app's 404
+    // page, sidebar included, inside the frame.
+    fetch(`${STATIC_BASE}/graph.html`, { method: 'HEAD', signal: ctrl.signal })
+      .then((r) => { if (live() && r.status === 404) setViewerMissing(true); })
+      .catch(() => { /* leave the frame to load on its own */ });
+
+    return () => ctrl.abort();
   }, []);
 
+  // Esc leaves fullscreen. Keys pressed while the graph has focus go to the
+  // frame's own window, so the same handler is attached there on load.
+  const onKey = useCallback((e: KeyboardEvent) => {
+    if (e.key === 'Escape') setFullscreen(false);
+  }, []);
   useEffect(() => {
     if (!fullscreen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setFullscreen(false); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [fullscreen]);
+  }, [fullscreen, onKey]);
 
-  // graphify manifest schema is unversioned — handle both new (rollup) and
-  // older (per-file {mtime,hash}) formats.
-  const stats: Array<[string, string]> = [];
-  if (manifest) {
-    const nodes = (manifest.total_nodes as number) ?? (manifest.node_count as number);
-    const edges = (manifest.total_edges as number) ?? (manifest.edge_count as number);
-    const communities = (manifest.total_communities as number) ?? (manifest.community_count as number);
-    const filesExplicit = (manifest.files_processed as number) ?? (manifest.file_count as number);
-    if (nodes != null) stats.push(['노드', String(nodes)]);
-    if (edges != null) stats.push(['엣지', String(edges)]);
-    if (communities != null) stats.push(['커뮤니티', String(communities)]);
-    if (filesExplicit != null) {
-      stats.push(['파일', String(filesExplicit)]);
-    } else {
-      let n = 0;
-      for (const v of Object.values(manifest)) {
-        if (v && typeof v === 'object' && 'mtime' in (v as object)) n += 1;
-      }
-      if (n > 0) stats.push(['파일', String(n)]);
-    }
-    const commit = manifest.source_commit as string | undefined;
-    if (commit) stats.push(['커밋', commit.slice(0, 8)]);
+  const items = useMemo(() => {
+    if (communities.state !== 'ready') return [];
+    const sizes = graph.state === 'ready' ? graph.sizes : null;
+    return communities.items
+      .map((c) => ({ ...c, size: c.size ?? sizes?.get(c.cid) ?? null }))
+      .sort((a, b) => (b.size ?? -1) - (a.size ?? -1));
+  }, [communities, graph]);
+
+  const stats: [string, string][] = [];
+  if (graph.state === 'ready') {
+    if (graph.nodes !== null) stats.push(['노드', num(graph.nodes)]);
+    if (graph.edges !== null) stats.push(['엣지', num(graph.edges)]);
   }
+  if (communities.state === 'ready') stats.push(['커뮤니티', num(communities.items.length)]);
+  if (fileCount !== null) stats.push(['파일', num(fileCount)]);
+  if (graph.state === 'ready' && graph.commit) stats.push(['커밋', graph.commit.slice(0, 8)]);
 
-  if (fullscreen) {
-    return (
-      <div className="fixed inset-0 z-50 bg-ink-950 flex flex-col">
-        <div className="flex items-center gap-2 px-3 py-1.5 border-b border-ink-700 bg-ink-900">
-          <Code2 className="w-4 h-4 text-emerald-300" />
-          <span className="text-xs font-semibold text-ink-100">코드 지식 그래프</span>
-          {stats.length > 0 && (
-            <span className="text-[10px] font-mono text-ink-400 ml-2">
-              {stats.map(([k, v]) => `${k} ${v}`).join(' · ')}
-            </span>
-          )}
-          {communityLabels && (
-            <button
-              type="button"
-              onClick={() => setShowCommunityPanel((v) => !v)}
-              className={[
-                'ml-auto flex items-center gap-1.5 text-xs px-3 py-1 rounded-md border transition',
-                showCommunityPanel
-                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-100'
-                  : 'border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300',
-              ].join(' ')}
-              title={`${Object.keys(communityLabels).length}개 커뮤니티 (Sonnet 4.6 분석)`}
-            >
-              <Tag className="w-3.5 h-3.5" /> 커뮤니티 ({Object.keys(communityLabels).length})
-            </button>
-          )}
-          <a
-            href={`${STATIC_BASE}/GRAPH_REPORT.md`}
-            target="_blank"
-            rel="noreferrer"
-            className={`flex items-center gap-1.5 text-xs px-3 py-1 rounded-md border border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300 transition ${communityLabels ? '' : 'ml-auto'}`}
-            title="GRAPH_REPORT.md"
-          >
-            <FileText className="w-3.5 h-3.5" /> 리포트
-          </a>
-          <button
-            type="button"
-            onClick={() => setFullscreen(false)}
-            className="flex items-center gap-1.5 text-xs px-3 py-1 rounded-md border border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300 transition"
-            title="전체화면 해제 (ESC)"
-          >
-            <Minimize2 className="w-3.5 h-3.5" /> 해제 (ESC)
-          </button>
-        </div>
-        <div className="flex-1 min-h-0 flex">
-          <iframe
-            title="graphify code graph (fullscreen)"
-            src={`${STATIC_BASE}/graph.html`}
-            className="flex-1 min-w-0"
-            style={{ border: 0 }}
-          />
-          {showCommunityPanel && communityLabels && (
-            <CommunityListPanel
-              labels={communityLabels}
-              meta={communityMeta}
-              sizes={communitySizes}
-            />
-          )}
-        </div>
-      </div>
-    );
-  }
+  const statTags = stats.length > 0 && (
+    <ul className="flex flex-wrap items-center gap-2">
+      {stats.map(([label, value]) => (
+        <li key={label} className="tag">
+          {label} <span className="text-ink-100">{value}</span>
+        </li>
+      ))}
+    </ul>
+  );
 
+  const listToggle = (
+    <button
+      type="button"
+      className={showList ? 'btn btn-secondary btn-sm' : 'btn btn-ghost btn-sm'}
+      aria-pressed={showList}
+      onClick={() => setShowList((v) => !v)}
+    >
+      <PanelRight strokeWidth={1.5} />
+      커뮤니티 목록
+    </button>
+  );
+
+  // Both modes render the same tree and differ only in class names and in
+  // the bars around the frame, so the iframe is never remounted: toggling
+  // fullscreen keeps the graph's zoom and selection.
   return (
-    <div className="h-[calc(100vh-3rem)] flex flex-col">
-      <header className="h-14 border-b border-ink-700 bg-ink-900 flex items-center px-6 shrink-0">
-        <div className="text-xs text-ink-400">메타 · 코드 지식 그래프</div>
-        <span className="ml-3 text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
-          graphify · AST-only · LLM 미사용 빌드
-        </span>
-      </header>
-
-      <div className="flex-1 min-h-0 flex flex-col px-4 py-3">
-        <div className="flex items-center gap-3 mb-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Code2 className="w-5 h-5 text-emerald-300" />
-            <h1 className="text-lg font-bold text-ink-50">코드 지식 그래프</h1>
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-200">
-              graphify
-            </span>
-          </div>
-
-          {stats.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {stats.map(([k, v]) => (
-                <span
-                  key={k}
-                  className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-ink-700 bg-ink-900 text-ink-300"
-                >
-                  <span className="text-ink-500">{k}</span> <span className="text-ink-100">{v}</span>
-                </span>
-              ))}
-            </div>
-          )}
-
-          <div className="flex items-center gap-1.5 ml-auto">
-            {communityLabels && (
-              <button
-                type="button"
-                onClick={() => setShowCommunityPanel((v) => !v)}
-                className={[
-                  'flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border transition',
-                  showCommunityPanel
-                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-100'
-                    : 'border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300',
-                ].join(' ')}
-                title={`${Object.keys(communityLabels).length}개 커뮤니티 라벨 (LLM 의미 분석)`}
-              >
-                <Tag className="w-3.5 h-3.5" /> 커뮤니티 ({Object.keys(communityLabels).length})
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setFullscreen(true)}
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-emerald-500/50 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 transition font-semibold"
-              title="페이지 안에서 전체화면 (ESC로 해제)"
-            >
-              <Maximize2 className="w-3.5 h-3.5" /> 전체화면
+    <div className={fullscreen ? 'fixed inset-0 z-50 flex flex-col bg-ink-950' : 'flex h-full flex-col'}>
+      {fullscreen ? (
+        <div className="flex h-12 shrink-0 items-center gap-3 border-b border-ink-700 px-4">
+          <span className="text-sm font-medium text-ink-100">코드 지식 그래프</span>
+          {statTags}
+          <div className="ml-auto flex items-center gap-2">
+            {listToggle}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFullscreen(false)}>
+              <Minimize2 strokeWidth={1.5} />
+              전체 화면 닫기
+              <kbd className="tag">Esc</kbd>
             </button>
-            <a
-              href={`${STATIC_BASE}/graph.html`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300 transition"
-              title="새 탭에서 열기"
-            >
-              <ExternalLink className="w-3.5 h-3.5" /> 새 탭
-            </a>
-            <a
-              href={`${STATIC_BASE}/GRAPH_REPORT.md`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300 transition"
-              title="GRAPH_REPORT.md"
-            >
-              <FileText className="w-3.5 h-3.5" /> 리포트
-            </a>
-            <a
-              href={`${STATIC_BASE}/graph.json`}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-md border border-ink-700 text-ink-300 hover:border-emerald-500 hover:text-emerald-300 transition"
-              title="graph.json"
-            >
-              JSON
-            </a>
           </div>
         </div>
+      ) : (
+        <PageHeader title="코드 지식 그래프" meta="graphify가 이 저장소에서 추출한 파일, 클래스, 함수의 관계" />
+      )}
 
-        {manifestError && (
-          <p className="text-[11px] text-rose-300 mb-2">manifest.json 로드 실패 — {manifestError}</p>
+      <div className={fullscreen ? 'flex min-h-0 flex-1 flex-col' : 'flex min-h-0 flex-1 flex-col gap-3 px-6 pt-4 pb-6'}>
+        {!fullscreen && (
+          <div className="flex flex-wrap items-center gap-3">
+            {statTags}
+            <div className="ml-auto flex items-center gap-2">
+              {listToggle}
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setFullscreen(true)}>
+                <Maximize2 strokeWidth={1.5} />
+                전체 화면
+              </button>
+              <a href={`${STATIC_BASE}/graph.html`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                <ExternalLink strokeWidth={1.5} />
+                새 탭
+              </a>
+              <a href={`${STATIC_BASE}/GRAPH_REPORT.md`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                <FileText strokeWidth={1.5} />
+                리포트
+              </a>
+              <a href={`${STATIC_BASE}/graph.json`} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">
+                <Braces strokeWidth={1.5} />
+                JSON
+              </a>
+            </div>
+          </div>
         )}
 
-        <p className="text-[11px] text-ink-500 mb-2">
-          이 프로젝트의 *코드베이스 자체*를 그래프로 — Python AST + TypeScript / TSX 파싱으로 추출한 클래스 / 함수 / import 관계.
-          서드파티 <code className="text-ink-300">graphify</code> 스킬이 생성한 정적 자산을 그대로 임베드 — 빌드 시 LLM 호출 없음, 개인정보 / 시크릿 미포함.
-          새 PR 후 갱신: <code className="text-ink-300">graphify update . --force</code> →{' '}
-          <code className="text-ink-300">cp graphify-out/* web/public/codegraph/</code> → web 이미지 재배포.
-        </p>
+        {!fullscreen && graph.state === 'failed' && (
+          <p className="notice notice-bad" role="alert">
+            graph.json을 불러오지 못해 노드 수와 엣지 수를 표시하지 않습니다
+          </p>
+        )}
 
-        <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
-          <div className="flex-1 min-h-0 min-w-0 rounded-lg border border-ink-700 bg-ink-950 overflow-hidden">
-            <iframe
-              title="graphify code graph"
-              src={`${STATIC_BASE}/graph.html`}
-              className="w-full h-full block"
-              style={{ border: 0 }}
-            />
+        <div className={fullscreen ? 'flex min-h-0 flex-1' : 'flex min-h-0 flex-1 gap-3'}>
+          <div
+            className={fullscreen
+              ? 'min-w-0 flex-1 bg-ink-975'
+              : 'min-w-0 flex-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-975'}
+          >
+            {viewerMissing ? (
+              <div className="p-4">
+                <p className="notice notice-bad" role="alert">
+                  그래프 뷰어 파일 graph.html이 없습니다
+                </p>
+              </div>
+            ) : (
+              <iframe
+                title="코드 지식 그래프"
+                src={`${STATIC_BASE}/graph.html`}
+                className="block h-full w-full border-0"
+                onLoad={(e) => {
+                  try {
+                    e.currentTarget.contentWindow?.addEventListener('keydown', onKey);
+                  } catch {
+                    // Not reachable: Esc still works once focus is back on the page.
+                  }
+                }}
+              />
+            )}
           </div>
-          {showCommunityPanel && communityLabels && (
-            <CommunityListPanel
-              labels={communityLabels}
-              meta={communityMeta}
-              sizes={communitySizes}
+
+          {showList && (
+            <CommunityList
+              state={communities.state}
+              items={items}
+              className={fullscreen
+                ? 'flex w-80 shrink-0 flex-col overflow-hidden border-l border-ink-700 bg-ink-900'
+                : 'card flex w-80 shrink-0 flex-col overflow-hidden'}
             />
           )}
         </div>
+
+        {/* The caption sits in the band the chat launcher floats over
+            (fixed bottom-6 right-6, 56px); its right end stays clear. */}
+        {!fullscreen && (
+          <div className="flex min-h-14 shrink-0 items-center pr-20">
+            <p className="max-w-4xl text-xs leading-5 text-ink-500">
+              이 저장소의 코드와 문서를 graphify로 분석해 미리 만들어 둔 그래프입니다. 점은 파일, 클래스, 함수,
+              문서 항목이고 선은 포함, 호출, import 관계이며 색은 커뮤니티입니다. 다시 만들기 전의 코드 변경은
+              반영되지 않습니다.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-
-function CommunityListPanel({
-  labels, meta, sizes,
+function CommunityList({
+  state, items, className,
 }: {
-  labels: Record<string, string>;
-  meta: CommunityMetaMap | null;
-  sizes: Record<string, number>;
+  state: Communities['state'];
+  items: Community[];
+  className: string;
 }) {
   const [filter, setFilter] = useState('');
-  const [expandedCid, setExpandedCid] = useState<string | null>(null);
+  const [openCid, setOpenCid] = useState<string | null>(null);
 
-  const sorted = useMemo(() => {
-    const entries = Object.entries(labels).map(([cid, label]) => {
-      const m = meta?.[cid];
-      return {
-        cid,
-        label,
-        size: m?.node_count ?? sizes[cid] ?? 0,
-        description: m?.description ?? '',
-        key_concepts: m?.key_concepts ?? [],
-        top_files: m?.top_files ?? [],
-      };
-    });
-    entries.sort((a, b) => b.size - a.size);
-    if (!filter) return entries;
-    const q = filter.toLowerCase();
-    return entries.filter((e) =>
-      e.label.toLowerCase().includes(q) ||
-      e.cid.includes(q) ||
-      e.description.toLowerCase().includes(q) ||
-      e.key_concepts.some((c) => c.toLowerCase().includes(q)) ||
-      e.top_files.some((f) => f.toLowerCase().includes(q)),
-    );
-  }, [labels, meta, sizes, filter]);
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((c) =>
+      c.label.toLowerCase().includes(q)
+      || c.cid === q
+      || c.description.toLowerCase().includes(q)
+      || c.concepts.some((k) => k.toLowerCase().includes(q))
+      || c.files.some((f) => f.toLowerCase().includes(q)));
+  }, [items, filter]);
+
+  const described = items.some((c) => c.description);
 
   return (
-    <aside className="w-80 shrink-0 rounded-lg border border-ink-700 bg-ink-900 flex flex-col overflow-hidden">
-      <div className="px-3 py-2 border-b border-ink-700 flex items-center gap-2">
-        <Tag className="w-3.5 h-3.5 text-emerald-300" />
-        <span className="text-xs font-semibold text-ink-100">코드 커뮤니티</span>
-        <span className="text-[10px] font-mono text-ink-400 ml-auto">
-          {sorted.length}/{Object.keys(labels).length}
-        </span>
-      </div>
-      <div className="px-3 py-2 border-b border-ink-700">
-        <input
-          type="text"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="라벨·설명·파일·개념 검색…"
-          className="w-full text-xs bg-ink-800 border border-ink-700 rounded px-2 py-1 text-ink-100 outline-none focus:border-emerald-500"
-        />
-      </div>
-      <ul className="flex-1 overflow-y-auto text-xs divide-y divide-ink-700/50">
-        {sorted.map((entry) => {
-          const expanded = expandedCid === entry.cid;
-          // 항상 카드 형태로 description/files를 노출 — expand는 부가 정보.
-          // description이 없으면 첫 top_file을 자동 fallback 라인으로 사용.
-          const fallbackHint = entry.top_files[0]
-            ? entry.top_files[0].split('/').slice(-2).join('/')
-            : '';
-          return (
-            <li key={entry.cid}>
-              <button
-                type="button"
-                onClick={() => setExpandedCid(expanded ? null : entry.cid)}
-                className="w-full text-left px-3 py-2 hover:bg-ink-800 transition block"
-                title="클릭하여 전체 상세 정보 펼치기/접기"
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="font-mono text-[10px] text-ink-500 shrink-0">
-                    #{entry.cid}
-                  </span>
-                  <span className="text-ink-100 font-semibold flex-1 min-w-0 truncate">
-                    {entry.label}
-                  </span>
-                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 shrink-0">
-                    {entry.size} 노드
-                  </span>
-                </div>
-                {entry.description ? (
-                  <p className="text-[11px] text-ink-300 leading-snug line-clamp-2 mb-1">
-                    {entry.description}
-                  </p>
-                ) : fallbackHint ? (
-                  <p className="text-[10px] font-mono text-ink-500 truncate" title={entry.top_files[0]}>
-                    {fallbackHint}
-                  </p>
-                ) : null}
-                {entry.key_concepts.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {entry.key_concepts.slice(0, 3).map((c) => (
-                      <span
-                        key={c}
-                        className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-200 border border-emerald-500/30"
-                      >
-                        {c}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </button>
-              {expanded && entry.top_files.length > 0 && (
-                <div className="px-3 pb-2.5 pt-1 bg-ink-800/40">
-                  <div className="text-[10px] uppercase tracking-wider text-ink-500 mb-1">
-                    대표 파일 ({entry.top_files.length})
-                  </div>
-                  <ul className="space-y-0.5 font-mono text-[10px]">
-                    {entry.top_files.map((f) => (
-                      <li key={f} className="text-ink-300 truncate" title={f}>
-                        {f}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </li>
-          );
-        })}
-        {sorted.length === 0 && (
-          <li className="px-3 py-4 text-center text-ink-500 text-[11px]">
-            매칭되는 커뮤니티가 없습니다.
-          </li>
+    <aside className={className} aria-label="코드 커뮤니티">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700 px-4">
+        <h2 className="text-sm font-medium text-ink-100">커뮤니티</h2>
+        {state === 'ready' && (
+          <span className="tag ml-auto">
+            {filter.trim() ? `${num(shown.length)} / ${num(items.length)}` : num(items.length)}
+          </span>
         )}
-      </ul>
-      <div className="px-3 py-1.5 border-t border-ink-700 text-[10px] text-ink-500">
-        {meta
-          ? '라벨·설명·핵심 개념·대표 파일 — Bedrock Sonnet 4.6 자동 추출. 클릭하여 펼쳐보기.'
-          : '라벨은 Bedrock Sonnet 4.6이 각 커뮤니티의 중심 노드를 분석해 자동 생성.'}
       </div>
+
+      {state === 'loading' && (
+        <p className="flex items-center gap-2 px-4 py-3 text-xs text-ink-400" role="status">
+          <span className="live-dot" />
+          커뮤니티 목록을 불러오는 중
+        </p>
+      )}
+      {state === 'failed' && (
+        <p className="notice notice-bad m-4" role="alert">커뮤니티 목록을 불러오지 못했습니다</p>
+      )}
+
+      {state === 'ready' && (
+        <>
+          <div className="shrink-0 border-b border-ink-700 p-3">
+            <input
+              type="search"
+              className="field"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              maxLength={FILTER_MAX}
+              placeholder="이름, 설명, 개념, 파일로 찾기"
+              aria-label="커뮤니티 찾기"
+            />
+            <p className="mt-2 text-xs leading-5 text-ink-500">
+              {described
+                ? '이름, 설명, 핵심 개념은 언어 모델이 요약해 붙였습니다. 항목을 누르면 대표 파일이 보입니다'
+                : '이름은 언어 모델이 요약해 붙였습니다'}
+            </p>
+          </div>
+
+          <ul className="min-h-0 flex-1 divide-y divide-ink-800 overflow-y-auto">
+            {shown.map((c) => {
+              const open = openCid === c.cid;
+              const expandable = c.files.length > 0 || c.description.length > 0;
+              return (
+                <li key={c.cid}>
+                  <button
+                    type="button"
+                    className="block w-full px-4 py-3 text-left transition-colors hover:bg-ink-800 disabled:hover:bg-transparent"
+                    aria-expanded={expandable ? open : undefined}
+                    disabled={!expandable}
+                    onClick={() => setOpenCid(open ? null : c.cid)}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="w-6 shrink-0 font-mono text-2xs text-ink-500">{c.cid}</span>
+                      <span className="min-w-0 flex-1 truncate text-sm text-ink-100">{c.label}</span>
+                      {c.size !== null && <span className="tag shrink-0">노드 {num(c.size)}</span>}
+                      {expandable && (open
+                        ? <ChevronDown className="h-4 w-4 shrink-0 text-ink-500" strokeWidth={1.5} />
+                        : <ChevronRight className="h-4 w-4 shrink-0 text-ink-500" strokeWidth={1.5} />)}
+                    </span>
+                    {c.description && (
+                      <span
+                        className={open
+                          ? 'mt-1 block pl-8 text-xs leading-5 text-ink-400'
+                          : 'mt-1 line-clamp-2 pl-8 text-xs leading-5 text-ink-400'}
+                      >
+                        {c.description}
+                      </span>
+                    )}
+                    {c.concepts.length > 0 && (
+                      <span className="mt-2 flex flex-wrap gap-1 pl-8">
+                        {(open ? c.concepts : c.concepts.slice(0, 3)).map((k) => (
+                          <span key={k} className="tag">{k}</span>
+                        ))}
+                      </span>
+                    )}
+                  </button>
+                  {open && c.files.length > 0 && (
+                    <div className="bg-ink-975 px-4 py-3 pl-12">
+                      <div className="label">대표 파일 {num(c.files.length)}개</div>
+                      <ul className="mt-1 font-mono text-2xs leading-5 text-ink-400">
+                        {c.files.map((f) => (
+                          <li key={f} className="truncate" title={f}>{f}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+            {shown.length === 0 && (
+              <li className="px-4 py-3 text-xs text-ink-400">
+                {items.length === 0 ? '커뮤니티가 없습니다' : '찾는 말과 맞는 커뮤니티가 없습니다'}
+              </li>
+            )}
+          </ul>
+        </>
+      )}
     </aside>
   );
 }

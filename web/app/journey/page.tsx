@@ -1,198 +1,325 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { Compass } from 'lucide-react';
-import JourneyTimeline from '@/components/JourneyTimeline';
-import { ScenarioHeader } from '@/components/ScenarioHeader';
-import PersonaSwitchGcc from '@/components/PersonaSwitchGcc';
-import InsightReport from '@/components/InsightReport';
-import PipelineChips, { phaseMeta, type PhaseChip } from '@/components/PipelineChips';
-import { streamSSE } from '@/lib/api-client';
-import { useActivePersona } from '@/lib/persona-context';
-import type { Persona } from '@/lib/types';
 
-type JourneyEvent = { source?: string; ts?: string; event?: string; detail?: string };
-type Transition = { ts?: string; from?: string; to?: string };
-type JourneyOut = {
-  cust_id?: string;
-  profile?: Record<string, unknown> & { '~properties'?: Record<string, unknown> };
-  events?: JourneyEvent[]; event_count?: number;
-  fuel_grade_transitions?: Transition[]; note?: string;
+// M — 고객 통합 여정. One customer's app events, fuel transactions, term
+// agreements and coupon uses on one timeline, with the transactions where the
+// fuel grade changed picked out, and a summary for the active department.
+// Calls POST /journey/stream.
+
+import { useEffect, useState } from 'react';
+import JourneyTimeline, {
+  gradeName, type FuelTransition, type JourneyEvent,
+} from '@/components/JourneyTimeline';
+import { ScenarioHeader } from '@/components/ScenarioHeader';
+import { KpiStrip } from '@/components/KpiStrip';
+import InsightReport from '@/components/InsightReport';
+import PipelineChips from '@/components/PipelineChips';
+import { RunButton } from '@/components/RunButton';
+import { CUST_ID_MAX } from '@/lib/input-limits';
+import { useActivePersona } from '@/lib/persona-context';
+import { personaLabel } from '@/lib/personas';
+import type { Persona } from '@/lib/types';
+import { useSseRun } from '@/lib/use-sse-run';
+
+type Props = Record<string, unknown>;
+
+type StreamData = {
+  text?: string;
+  /** The Customer node as Neptune returns it: properties under `~properties`. */
+  profile?: Props & { '~properties'?: Props };
+  events?: JourneyEvent[];
+  fuel_grade_transitions?: FuelTransition[];
   summary?: string;
 };
-type Sample = { label: string; cid: string; persona: Persona };
 
-const SAMPLES: Sample[] = [
-  { persona: 'marketing',  cid: '1',   label: 'cust_id=1 — deep-history 전체 여정' },
-  { persona: 'marketing',  cid: '5',   label: 'cust_id=5 — 30대 캠페인 시점' },
-  { persona: 'marketing',  cid: '12',  label: 'cust_id=12 — 20대 충성 history' },
-  { persona: 'strategy',   cid: '1',   label: 'cust_id=1 — 세그먼트 변화' },
-  { persona: 'strategy',   cid: '15',  label: 'cust_id=15 — 50대 행동 변화' },
-  { persona: 'strategy',   cid: '460', label: 'cust_id=460 — coupon-only 여정' },
-  { persona: 'data-ai',    cid: '1',   label: 'cust_id=1 — 시계열 + 유종 전환' },
-  { persona: 'data-ai',    cid: '12',  label: 'cust_id=12 — anomaly 탐지' },
-  { persona: 'data-ai',    cid: '19',  label: 'cust_id=19 — 패턴 분류' },
-  { persona: 'crm',        cid: '1',   label: 'cust_id=1 — 멤버십 등급 history' },
-  { persona: 'crm',        cid: '5',   label: 'cust_id=5 — Black 등급 여정' },
-  { persona: 'crm',        cid: '460', label: 'cust_id=460 — PLCC 보유 여정' },
-  { persona: 'retail-ops', cid: '1',   label: 'cust_id=1 — 주유소 권역 여정' },
-  { persona: 'retail-ops', cid: '12',  label: 'cust_id=12 — 시도 이동 패턴' },
-  { persona: 'retail-ops', cid: '19',  label: 'cust_id=19 — 셀프 vs 풀서비스' },
+type Journey = {
+  profile: Props;
+  events: JourneyEvent[];
+  transitions: FuelTransition[];
+};
+
+type Sample = { cid: string; label: string };
+
+// Every id is a Customer in the graph; the label is that customer's own
+// attributes.
+const SAMPLES: (Sample & { persona: Persona })[] = [
+  { persona: 'marketing',  cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'marketing',  cid: '5',   label: '20대, 서울, Gold 등급' },
+  { persona: 'marketing',  cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'strategy',   cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'strategy',   cid: '15',  label: '50대, 부산, Gold 등급' },
+  { persona: 'strategy',   cid: '460', label: '40대, 경기, Gold 등급' },
+  { persona: 'data-ai',    cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'data-ai',    cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'data-ai',    cid: '19',  label: '20대, 부산, Silver 등급' },
+  { persona: 'crm',        cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'crm',        cid: '5',   label: '20대, 서울, Gold 등급' },
+  { persona: 'crm',        cid: '460', label: '40대, 경기, Gold 등급' },
+  { persona: 'retail-ops', cid: '1',   label: '30대, 서울, Silver 등급' },
+  { persona: 'retail-ops', cid: '12',  label: '20대, 서울, Black 등급' },
+  { persona: 'retail-ops', cid: '19',  label: '20대, 부산, Silver 등급' },
 ];
 
-const PERSONA_TONE: Record<Persona, string> = {
-  marketing: 'border-blue-500/50 bg-blue-500/15 text-blue-200',
-  strategy: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200',
-  'data-ai': 'border-amber-500/50 bg-amber-500/15 text-amber-200',
-  crm: 'border-rose-500/50 bg-rose-500/15 text-rose-200',
-  'retail-ops': 'border-violet-500/50 bg-violet-500/15 text-violet-200',
+// Offered to every department: a customer whose transactions carry a fuel
+// grade and change it more than once, so the marked rows have something to
+// show.
+const GRADE_CHANGE_SAMPLE: Sample = { cid: 'la-000250', label: '유종을 바꾼 이력이 있는 고객' };
+
+/** Grade changes listed beside the profile; the timeline marks all of them. */
+const TRANSITIONS_LISTED = 12;
+
+// This stream uses a generic phase name for its own step.
+const PHASE_LABEL: Record<string, string> = {
+  compute_done: '유종 전환 탐지 완료',
 };
-const PERSONA_LABEL: Record<Persona, string> = {
-  marketing: '마케팅', strategy: '고객전략', 'data-ai': '데이터·AI', crm: 'CRM·회원사업', 'retail-ops': '리테일영업',
-};
+
+const int = (v: number) => v.toLocaleString('ko-KR');
+
+const yesNo = (v: unknown) => (v === 'Y' ? '예' : v === 'N' ? '아니요' : String(v));
+
+/** `20210318` reads `2021-03-18`; an ISO timestamp is cut to its date. */
+function day(v: unknown): string {
+  if (typeof v !== 'string' || !v) return '—';
+  if (/^\d{8}$/.test(v)) return `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6)}`;
+  return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : v;
+}
+
+/** The Customer properties that are set, under their Korean names. */
+function profileRows(p: Props): { label: string; value: React.ReactNode }[] {
+  const rows: { label: string; value: React.ReactNode }[] = [];
+  const add = (key: string, label: string, show: (v: unknown) => React.ReactNode = String) => {
+    const v = p[key];
+    if (v !== null && v !== undefined && v !== '') rows.push({ label, value: show(v) });
+  };
+  if (typeof p.age_val === 'number') add('age_val', '나이', (v) => `${v}세`);
+  else add('age_section_cd', '연령대', (v) => (String(v).endsWith('+') ? `${String(v).slice(0, -1)}대 이상` : `${v}대`));
+  add('gender_cd', '성별', (v) => (v === 'M' ? '남성' : v === 'F' ? '여성' : String(v)));
+  add('sido_nm', '거주 시도');
+  add('sgg_nm', '거주 시군구');
+  add('work_sgg', '직장 시군구');
+  add('occupation_cd', '직업 코드', (v) => <span className="font-mono text-xs">{String(v)}</span>);
+  add('member_grade', '회원 등급');
+  add('vip_yn', 'VIP', yesNo);
+  add('plcc_yn', 'PLCC 카드', yesNo);
+  add('mail_recv_yn', '메일 수신', yesNo);
+  add('primary_site_cd', '주 이용 주유소', (v) => <span className="id-tag">{String(v)}</span>);
+  add('kixx_join_dt', 'KIXX 가입일', (v) => <span className="font-mono text-xs">{day(v)}</span>);
+  add('bns_card_join_dt', '보너스카드 가입일', (v) => <span className="font-mono text-xs">{day(v)}</span>);
+  add('data_depth', '데이터 범위', (v) => <span className="font-mono text-xs">{String(v)}</span>);
+  return rows;
+}
 
 export default function JourneyPage() {
-  const { active, setActive } = useActivePersona();
+  const { active } = useActivePersona();
+  const run = useSseRun(PHASE_LABEL);
+  const { reset } = run;
   const [cid, setCid] = useState('1');
-  const [out, setOut] = useState<JourneyOut | null>(null);
-  const [phases, setPhases] = useState<PhaseChip[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [journey, setJourney] = useState<Journey | null>(null);
+  const [summary, setSummary] = useState('');
+  // The id the shown result was asked for.
+  const [target, setTarget] = useState('');
 
-  useEffect(() => { setOut(null); setPhases([]); }, [active]);
+  // The summary is written for one department: drop the result when it changes.
+  useEffect(() => {
+    reset();
+    setJourney(null);
+    setSummary('');
+  }, [active, reset]);
 
-  async function go(c?: string) {
-    const cc = c ?? cid;
-    if (!cc.trim()) return;
-    setLoading(true); setOut(null); setPhases([]);
-    const acc: JourneyOut = {};
-    try {
-      for await (const ev of streamSSE<{ name?: string; count?: number; len?: number; desc?: string;
-                                          text?: string; channel?: string } & JourneyOut>(
-        '/api/journey/stream',
-        { cust_id: cc, persona_id: active },
-      )) {
-        const d = ev.data ?? {};
-        if (ev.type === 'phase' && d.name) {
-          setPhases((q) => [...q, phaseMeta(d.name!, d)]);
-        } else if (ev.type === 'delta' && typeof d.text === 'string') {
-          acc.summary = (acc.summary ?? '') + d.text;
-          setOut({ ...acc });
+  function look(id = cid) {
+    const custId = id.trim();
+    if (!custId) return;
+    setJourney(null);
+    setSummary('');
+    setTarget(custId);
+    void run.start<StreamData>(
+      '/journey/stream',
+      { cust_id: custId, persona_id: active },
+      (ev) => {
+        if (ev.type === 'delta' && typeof ev.data.text === 'string') {
+          const chunk = ev.data.text;
+          setSummary((s) => s + chunk);
         } else if (ev.type === 'result') {
-          Object.assign(acc, d);
-          setOut({ ...acc });
+          const node = ev.data.profile ?? {};
+          setJourney({
+            profile: node['~properties'] ?? node,
+            events: Array.isArray(ev.data.events) ? ev.data.events : [],
+            transitions: Array.isArray(ev.data.fuel_grade_transitions) ? ev.data.fuel_grade_transitions : [],
+          });
+          if (typeof ev.data.summary === 'string') setSummary(ev.data.summary);
         }
-      }
-    } finally { setLoading(false); }
+      },
+    );
   }
 
-  const profileEntries = Object.entries(
-    (out?.profile?.['~properties'] as Record<string, unknown>) || out?.profile || {},
-  ).slice(0, 14);
-  const filtered = SAMPLES.filter((s) => s.persona === active);
+  const samples: Sample[] = [...SAMPLES.filter((s) => s.persona === active), GRADE_CHANGE_SAMPLE];
+  const done = run.started && !run.running;
+
+  const profile = journey ? profileRows(journey.profile) : [];
+  const events = journey?.events ?? [];
+  const transitions = journey?.transitions ?? [];
+  const found = journey !== null && (profile.length > 0 || events.length > 0);
+  const count = (source: string) => events.filter((e) => e.source === source).length;
+  const transactions = events.filter((e) => e.source === 'transaction');
+  // The API tells a change only between transactions that carry a grade.
+  const graded = transactions.some((e) => e.event && e.event !== 'unknown');
+  const listed = transitions.slice(-TRANSITIONS_LISTED);
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <ScenarioHeader scenario="M" title="고객 통합 여정"
-        tech="App + FuelTransaction + Term + Coupon 타임라인 + 유종 전환 강조 (PDF 3 시그니처)" />
-      <div className="flex-1 mx-auto w-full max-w-7xl px-6 py-6">
-        <div className="mb-5">
-          <h1 className="text-2xl font-bold text-ink-50 mb-1.5">M. 고객 통합 여정</h1>
-          <p className="text-sm text-ink-300 leading-relaxed">
-            한 고객 (cust_id)의 4 source 시계열 (앱 이벤트 · 주유 거래 · 약관 동의 · 쿠폰 사용)을 단일 타임라인으로 통합해 보여줍니다.
-            <span className="text-accent-300 font-semibold"> 유종 전환 시점</span>은 따로 강조 — PDF 3페이지 시그니처.
+    <div className="flex min-h-full flex-col">
+      <ScenarioHeader
+        scenario="M"
+        title="고객 통합 여정"
+        tech="Neptune 앱 이벤트 × 주유 거래 × 약관 동의 × 쿠폰 사용 병합 · 유종 전환 탐지 · Bedrock 요약"
+      />
+
+      <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
+        <p className="max-w-3xl text-sm leading-6 text-ink-400">
+          고객 한 명의 앱 이벤트, 주유 거래, 약관 동의, 쿠폰 사용을 시간순으로 한 줄에 놓고 유종이 바뀐 거래를 표시합니다.
+          조회한 여정은 부서 관점으로 요약합니다.
+        </p>
+
+        <form
+          className="mt-6 flex flex-wrap items-end gap-3"
+          onSubmit={(e) => { e.preventDefault(); look(); }}
+        >
+          <label className="block w-64">
+            <span className="label mb-1 block">고객 번호</span>
+            <input
+              className="field font-mono"
+              maxLength={CUST_ID_MAX}
+              value={cid}
+              onChange={(e) => setCid(e.target.value)}
+              placeholder="비식별고객번호"
+            />
+          </label>
+          <RunButton running={run.running} onStop={run.stop} label="조회" disabled={!cid.trim()} />
+        </form>
+
+        <div className="mt-6">
+          <div className="label mb-2">예시</div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {samples.map((s) => (
+              <button
+                key={s.cid}
+                type="button"
+                className="chip"
+                disabled={run.running}
+                onClick={() => { setCid(s.cid); look(s.cid); }}
+              >
+                <span className="id-tag">{s.cid}</span>
+                <span className="min-w-0 truncate">{s.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <PipelineChips phases={run.phases} loading={run.running} className="mt-4" />
+
+        {run.error && <p className="notice notice-bad mt-4">{run.error}</p>}
+        {done && !run.error && !run.stopped && journey !== null && !found && (
+          <p className="notice mt-4">
+            이 번호로 조회된 고객과 이벤트가 없습니다. 번호를 확인해 주세요. 아래 요약은 데이터 없이 작성된 것입니다
           </p>
-        </div>
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <span className="text-[10px] uppercase tracking-wider text-ink-400 font-semibold">부서 페르소나</span>
-          <PersonaSwitchGcc value={active} onChange={(v) => setActive(v as Persona)} />
-        </div>
-        <div className="flex gap-2 mb-4">
-          <input className="flex-1 bg-ink-800 border border-ink-700 rounded-md px-3 py-2 text-sm text-ink-100 outline-none focus:border-accent-500"
-            placeholder="cust_id" value={cid} onChange={(e) => setCid(e.target.value)} />
-          <button onClick={() => void go()} disabled={loading}
-            className="inline-flex items-center gap-2 bg-accent-500 hover:bg-accent-400 disabled:opacity-50 text-ink-950 font-semibold px-5 py-2 rounded-md text-sm">
-            <Compass className={`w-4 h-4 ${loading ? 'animate-pulse' : ''}`} />
-            {loading ? '조회 중...' : '여정 조회'}
-          </button>
-        </div>
+        )}
+        {done && !run.error && !run.stopped && journey === null && (
+          <p className="notice mt-4">여정을 받지 못했습니다. 다시 실행해 주세요</p>
+        )}
 
-        <PipelineChips phases={phases} loading={loading} />
+        {found && (
+          <>
+            <div className="mt-6">
+              <KpiStrip
+                kpis={[
+                  { label: '이벤트', value: `${int(events.length)}건` },
+                  { label: '주유 거래', value: `${int(transactions.length)}건` },
+                  { label: '앱 이벤트', value: `${int(count('app'))}건` },
+                  { label: '유종 전환', value: `${int(transitions.length)}건` },
+                ]}
+              />
+            </div>
 
-        {!out && !loading && (
-          <div className="mb-5">
-            <div className="text-xs uppercase tracking-wider text-ink-400 font-semibold mb-2">
-              {PERSONA_LABEL[active]} 부서 추천 — 클릭 즉시 조회
+            <div className="mt-4 grid gap-4 xl:grid-cols-3">
+              <div className="min-w-0 space-y-4">
+                <section className="card p-4" aria-label="프로필">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-medium text-ink-100">프로필</h2>
+                    <span className="id-tag">{target}</span>
+                  </div>
+                  {profile.length === 0 ? (
+                    <p className="mt-3 text-sm text-ink-500">이 번호의 고객 프로필이 없습니다</p>
+                  ) : (
+                    <dl className="mt-3 grid grid-cols-[7.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm leading-5">
+                      {profile.map((r) => (
+                        <div key={r.label} className="contents">
+                          <dt className="text-xs leading-5 text-ink-500">{r.label}</dt>
+                          <dd className="min-w-0 break-words text-ink-100">{r.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                </section>
+
+                <section className="card overflow-x-auto" aria-label="유종 전환">
+                  <div className="flex items-baseline gap-2 px-4 pt-4">
+                    <h2 className="text-sm font-medium text-ink-100">유종 전환</h2>
+                    <span className="font-mono text-xs text-ink-400">{int(transitions.length)}건</span>
+                  </div>
+                  {transitions.length === 0 ? (
+                    <p className="px-4 pb-4 pt-2 text-sm text-ink-500">
+                      {transactions.length > 0 && !graded
+                        ? '이 고객의 거래에는 유종 기록이 없어 전환을 판별하지 못했습니다'
+                        : '유종이 바뀐 거래가 없습니다'}
+                    </p>
+                  ) : (
+                    <table className="table-plain mt-2">
+                      <thead>
+                        <tr>
+                          <th>날짜</th>
+                          <th>이전 유종</th>
+                          <th>바뀐 유종</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {listed.map((t, i) => (
+                          <tr key={`${t.ts}-${i}`}>
+                            <td className="font-mono text-xs">{day(t.ts)}</td>
+                            <td className="text-ink-400">{gradeName(t.from)}</td>
+                            <td className="text-accent-300">{gradeName(t.to)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                  {transitions.length > listed.length && (
+                    <p className="px-4 py-2 text-xs text-ink-500">
+                      최근 {int(listed.length)}건입니다. 나머지는 타임라인에 표시되어 있습니다
+                    </p>
+                  )}
+                </section>
+              </div>
+
+              <section className="card min-w-0 p-4 xl:col-span-2" aria-label="타임라인">
+                <h2 className="mb-3 text-sm font-medium text-ink-100">타임라인</h2>
+                <JourneyTimeline events={events} transitions={transitions} />
+              </section>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              {filtered.map((s, i) => (
-                <button key={i} type="button" disabled={loading}
-                  onClick={() => { setCid(s.cid); void go(s.cid); }}
-                  className="group flex items-start gap-2 text-left px-3 py-2.5 rounded-lg border border-ink-700 bg-ink-900 hover:border-accent-500/60 hover:bg-ink-800 transition">
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 mt-0.5 ${PERSONA_TONE[s.persona]}`}>
-                    {PERSONA_LABEL[s.persona]}
-                  </span>
-                  <span className="text-sm text-ink-200 leading-snug group-hover:text-accent-200">{s.label}</span>
-                </button>
-              ))}
-            </div>
+          </>
+        )}
+
+        {run.started && (
+          <div className="mt-4">
+            <InsightReport
+              title="고객 통합 여정"
+              scenarioCode="M"
+              personaLabel={personaLabel(active)}
+              sources={['real:Customer', 'real:FuelTransaction', 'real:AppEvent', 'real:CouponUse', 'real:TermAgreement']}
+              summary={summary}
+              loading={run.running}
+              stopped={run.stopped}
+              filenameBase={`journey-${target}`}
+            />
           </div>
         )}
-
-        {out && (
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            <div className="rounded-lg border border-ink-700 bg-ink-800 p-3">
-              <h2 className="text-sm font-semibold text-ink-100 mb-2">프로필 (cust_id={out.cust_id})</h2>
-              {profileEntries.length === 0 && (
-                <p className="text-xs text-ink-500 italic">Customer 미발견 (cust_id 확인)</p>
-              )}
-              <div className="space-y-1 text-xs">
-                {profileEntries.map(([k, v]) => (
-                  <div key={k} className="flex gap-2">
-                    <span className="font-mono text-ink-500 shrink-0 w-28 text-[10px]">{k}</span>
-                    <span className="text-ink-200 break-all">{String(v)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="border-t border-ink-700/50 mt-3 pt-3">
-                <h3 className="text-xs font-semibold text-ink-100 mb-1.5">
-                  유종 전환 <span className="text-amber-300">({out.fuel_grade_transitions?.length ?? 0})</span>
-                </h3>
-                {(out.fuel_grade_transitions ?? []).map((t, i) => (
-                  <div key={i} className="text-[11px] font-mono text-ink-300">
-                    {t.ts}: {t.from} → <span className="text-amber-300 font-bold">{t.to}</span>
-                  </div>
-                ))}
-                {(out.fuel_grade_transitions ?? []).length === 0 && (
-                  <p className="text-[11px] text-ink-500 italic">유종 전환 이벤트 없음</p>
-                )}
-              </div>
-            </div>
-            <div className="xl:col-span-2 rounded-lg border border-ink-700 bg-ink-800 p-3 max-h-[640px] overflow-y-auto">
-              <h2 className="text-sm font-semibold text-ink-100 mb-2">
-                통합 타임라인 <span className="text-[10px] font-mono text-ink-400">{out.event_count ?? out.events?.length ?? 0} events</span>
-              </h2>
-              <JourneyTimeline events={out.events ?? []} transitions={out.fuel_grade_transitions ?? []} />
-            </div>
-          </div>
-        )}
-
-        {(out || loading) && (
-          <InsightReport title="고객 통합 여정" scenarioCode="M"
-            personaLabel={PERSONA_LABEL[active]}
-            sources={['real:Customer', 'real:FuelTransaction', 'real:AppEvent', 'real:CouponUse', 'real:TermAgreement']}
-            summary={out?.summary} loading={loading}
-            filenameBase={`journey-${out?.cust_id ?? active}`} />
-        )}
-
-        <div className="mt-8 p-5 rounded-lg border border-ink-700 bg-ink-900/60">
-          <h3 className="text-sm font-semibold text-ink-100 mb-2 flex items-center gap-2">
-            <span className="text-accent-400">⚙</span> 이 시나리오는 무엇을 하나요?
-          </h3>
-          <p className="text-xs text-ink-300 leading-relaxed">
-            <strong className="text-ink-200">고객 통합 여정</strong>은 한 cust_id의 4가지 source 이벤트 (AppEvent · FuelTransaction · TermAgreement · CouponUse)를
-            timestamp 기준 단일 타임라인으로 merge하고, 유종 (premium/regular/diesel) 전환 시점에 시각적 강조를 추가합니다.
-            PDF 3페이지에 명시된 "PM+M 92 RON DIY" 같은 시그니처가 한 고객 단위로 가시화됩니다.
-          </p>
-        </div>
       </div>
     </div>
   );

@@ -1,47 +1,131 @@
 const BASE = process.env.NEXT_PUBLIC_API_BASE ?? "/api";
 
+/** Full URL of an API path — the single source of the `/api` prefix.
+ *  `apiUrl('/search')` → `/api/search`. A path that already starts with
+ *  `/api/` (older callers) is accepted and not prefixed twice. */
+export function apiUrl(path: string): string {
+  if (path.startsWith("http")) return path;
+  if (path === "/api" || path.startsWith("/api/")) return `${BASE}${path.slice(4)}`;
+  return `${BASE}${path.startsWith("/") ? path : `/${path}`}`;
+}
+
 /** Redirect to Cognito login when the API returns 401. */
 function handleUnauthorized(): never {
   if (typeof window !== "undefined") {
-    window.location.href = "/api/auth/login";
+    window.location.href = apiUrl("/auth/login");
   }
   throw new Error("authentication required");
 }
 
-/** Generic SSE async iterator. Consumed by /search and /chat pages. */
+/** The sentence of an error body. FastAPI sends `{"detail": "…"}`; a proxy or
+ *  CloudFront may send an HTML page, which is not shown. */
+function readableDetail(body: string): string {
+  const text = body.trim();
+  if (!text || text.startsWith("<")) return "";
+  if (!text.startsWith("{") && !text.startsWith("[")) return text;
+  try {
+    const detail = (JSON.parse(text) as { detail?: unknown }).detail;
+    return typeof detail === "string" ? detail : "";
+  } catch {
+    return "";
+  }
+}
+
+/** What a page shows when a request fails, by HTTP status. `body` is the
+ *  response text; only its `detail` sentence is shown, never raw JSON. */
+export function httpErrorMessage(status: number, body = ""): string {
+  if (status === 401) return "로그인 세션이 만료되었습니다. 새로고침하면 다시 로그인합니다";
+  if (status === 422) return "입력 형식이 맞지 않습니다. 값을 확인해 주세요";
+  if (status === 429) return "요청이 많습니다. 잠시 후 다시 시도해 주세요";
+  if (status >= 500) return `서버 오류 (${status}). 잠시 후 다시 시도해 주세요`;
+  const detail = readableDetail(body).slice(0, 160);
+  return `요청 실패 (${status})${detail ? ` ${detail}` : ""}`;
+}
+
+/** Generic SSE async iterator, consumed by the scenario pages.
+ *
+ *  Every stream ends with one `final` event: the server's own, or — when the
+ *  request fails, the body closes early or the caller aborts — one made here
+ *  with `ok: false` (`aborted: true` on a cancel). A page therefore never
+ *  waits on a stream that has already ended.
+ *
+ *  Pass an `AbortSignal` to cancel (stop button, unmount, a newer request). */
 export async function* streamSSE<T = unknown>(
   url: string,
   body: unknown,
+  signal?: AbortSignal,
 ): AsyncGenerator<{ type: string; data: T }> {
-  const fullUrl = url.startsWith("http") || url.startsWith("/api")
-    ? url
-    : `${BASE}${url}`;
-  const r = await fetch(fullUrl, {
-    method: "POST",
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-  });
+  const fail = (error: string, extra: Record<string, unknown> = {}) =>
+    ({ type: "final", data: { ok: false, error, ...extra } as unknown as T });
+
+  let r: Response;
+  try {
+    r = await fetch(apiUrl(url), {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      signal,
+    });
+  } catch (err) {
+    if ((err as { name?: string })?.name === "AbortError") {
+      yield fail("중단했습니다", { aborted: true });
+      return;
+    }
+    yield fail("서버에 연결하지 못했습니다. 네트워크를 확인해 주세요");
+    return;
+  }
   if (r.status === 401) handleUnauthorized();
-  const reader = r.body!.getReader();
+  if (!r.ok || !r.body) {
+    const detail = await r.text().catch(() => "");
+    yield fail(httpErrorMessage(r.status, detail), { status: r.status });
+    return;
+  }
+
+  const reader = r.body.getReader();
   const dec = new TextDecoder();
+  const eventSep = /\r?\n\r?\n/;
   let buf = "";
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split("\n\n");
-    buf = lines.pop() || "";
-    for (const ln of lines) {
-      const trimmed = ln.trim();
-      if (!trimmed.startsWith("data: ")) continue;
-      try {
-        yield JSON.parse(trimmed.slice(6)) as { type: string; data: T };
-      } catch {
-        /* skip malformed */
+  let sawFinal = false;
+  const parse = (chunk: string): { type: string; data: T } | null => {
+    const line = chunk.split(/\r?\n/).find((l) => l.startsWith("data:"));
+    if (!line) return null;
+    const payload = line.slice(5).trimStart();
+    if (!payload) return null;
+    try {
+      return JSON.parse(payload) as { type: string; data: T };
+    } catch {
+      return null; // skip malformed
+    }
+  };
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const chunks = buf.split(eventSep);
+      buf = chunks.pop() || "";
+      for (const chunk of chunks) {
+        const ev = parse(chunk);
+        if (!ev) continue;
+        if (ev.type === "final") sawFinal = true;
+        yield ev;
       }
     }
+    const tail = buf.trim() ? parse(buf) : null;
+    if (tail) {
+      if (tail.type === "final") sawFinal = true;
+      yield tail;
+    }
+  } catch (err) {
+    if ((err as { name?: string })?.name === "AbortError") {
+      yield fail("중단했습니다", { aborted: true });
+      return;
+    }
+    yield fail("응답을 받는 중 연결이 끊겼습니다");
+    return;
   }
+  if (!sawFinal) yield fail("응답이 끝나기 전에 연결이 닫혔습니다");
 }
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -52,58 +136,25 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
     credentials: "include",
   });
   if (r.status === 401) handleUnauthorized();
-  if (!r.ok) throw new Error(`${path} → ${r.status}`);
+  if (!r.ok) throw new Error(httpErrorMessage(r.status));
   return r.json();
 }
 
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(`${BASE}${path}`, { credentials: "include" });
   if (r.status === 401) handleUnauthorized();
-  if (!r.ok) throw new Error(`${path} → ${r.status}`);
+  if (!r.ok) throw new Error(httpErrorMessage(r.status));
   return r.json();
 }
 
-/** GCC scenario API helpers. Pages may call these or fetch directly. */
-export const api = {
-  search: (q: string, persona = "marketing", top_n = 10) =>
-    postJson<{ hits: unknown[]; subgraph: unknown }>("/search", { q, persona, top_n }),
-  insights: (question: string, persona = "marketing") =>
-    postJson("/insights", { question, persona }),
-  personaMatch: (customer_id: string) =>
-    postJson("/persona-match", { customer_id }),
-  cluster: (k = 6) =>
-    postJson("/cluster", { k }),
-  lookalike: (seed_persona: string, top_n = 200) =>
-    postJson("/lookalike", { seed_persona, top_n }),
-  campaignRoi: (campaign_id?: string) =>
-    postJson("/campaign-roi", { campaign_id }),
-  networkMap: (region_cd?: string) =>
-    postJson("/network-map/map", { region_cd }),
-  compliance: (customer_id: string) =>
-    postJson("/compliance/check", { customer_id }),
-  externalSignal: (customer_id: string) =>
-    postJson("/external-signal/fuse", { customer_id }),
-  outlier: (limit = 50) =>
-    postJson("/outlier/detect", { limit }),
-  payment: (customer_id?: string) =>
-    postJson("/payment/analyze", { customer_id }),
-  journey: (customer_id: string) =>
-    postJson("/journey", { customer_id }),
-  weather: (region_cd?: string) =>
-    postJson("/weather/correlate", { region_cd }),
-};
+/** Typed GET for pages and panels: `apiGet<T>('/ops/live/ingest')`. */
+export function apiGet<T>(path: string): Promise<T> {
+  return getJson<T>(path);
+}
 
-// listPersonas — GS Caltex M&M본부 5 부서
-export function listPersonas(_n = 5) {
-  return Promise.resolve({
-    items: [
-      { persona_id: "marketing",   label_ko: "마케팅" },
-      { persona_id: "strategy",    label_ko: "고객전략" },
-      { persona_id: "data_ai",     label_ko: "데이터·AI" },
-      { persona_id: "crm_member",  label_ko: "CRM·회원사업" },
-      { persona_id: "retail_sales", label_ko: "리테일영업" },
-    ],
-  });
+/** Typed POST for pages and panels. */
+export function apiPost<T>(path: string, body: unknown): Promise<T> {
+  return postJson<T>(path, body);
 }
 
 // ── Object Explorer types (retail-compatible) ──────────────────────────
@@ -146,17 +197,9 @@ export function getObjectDetail(slug: string, id: string) {
   );
 }
 
-// getOpsTrace — GET /api/ops/trace
-export async function getOpsTrace(limit = 50) {
-  try {
-    return await getJson<unknown>(`/ops/trace?limit=${limit}`);
-  } catch {
-    return { items: [], error: "trace endpoint not available" };
-  }
-}
-
 // ── Ops console types — backed by /api/ops/live/{area} ──────────────────
-export interface IngestCount { class: string; count: number; }
+/** `class` is the Neptune label, `slug` the object-explorer route; `count` is -1 when the count failed. */
+export interface IngestCount { class: string; slug?: string; count: number; }
 export interface IngestStatus { counts: IngestCount[]; }
 
 export interface GuardrailEvent { source: string; violations: string[]; snippet: string; }
@@ -183,79 +226,14 @@ export interface EvalResponse {
   error?: string;
 }
 
-export interface TraceEvent { tool: string; ts: number; input?: unknown; session_id?: string; actor_id?: string; }
-export interface TraceResponse { trace: TraceEvent[]; error?: string; }
+/** One tool call of the chat agent (api/services/agent.py trace_log). `ts` is epoch seconds. */
+export interface TraceEvent { tool: string; input?: unknown; output?: unknown; ms?: number | null; ts?: number; }
+/** `trace` is oldest first; `total` is how many calls the task's buffer holds. */
+export interface TraceResponse { trace: TraceEvent[]; total?: number; error?: string; }
 
 export const opsIngest    = () => getJson<IngestStatus>('/ops/live/ingest');
 export const opsGuardrail = () => getJson<GuardrailResponse>('/ops/live/guardrail');
 export const opsMemory    = () => getJson<MemorySnapshot>('/ops/live/memory');
 export const opsEval      = () => getJson<EvalResponse>('/ops/live/eval');
-export const opsTrace     = () => getJson<TraceResponse>('/ops/live/trace');
-
-/** Generic SSE streamer for SSE endpoints (chat, etc). */
-function sseStream(
-  path: string,
-  body: unknown,
-  onEvent: (e: { type: string; [k: string]: unknown }) => void,
-): () => void {
-  const ctrl = new AbortController();
-  fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal: ctrl.signal,
-    credentials: "include",
-  }).then(async (r) => {
-    if (!r.ok) {
-      const detail = await r.text().catch(() => "");
-      const why = r.status === 401
-        ? "로그인 세션이 만료되었습니다. 페이지를 새로고침하면 자동 재로그인됩니다."
-        : `(${r.status}) ${detail.slice(0, 200) || r.statusText}`;
-      onEvent({ type: "error", message: why, status: r.status });
-      onEvent({ type: "stop", reason: `error:${r.status}` });
-      if (r.status === 401) handleUnauthorized();
-      return;
-    }
-    const reader = r.body!.getReader();
-    const decoder = new TextDecoder();
-    let buf = "";
-    const eventSep = /\r?\n\r?\n/;
-    const lineSep = /\r?\n/;
-    const dispatch = (ev: string) => {
-      const dataLine = ev.split(lineSep).find((l) => l.startsWith("data:"));
-      if (!dataLine) return;
-      const payload = dataLine.slice(5).trimStart();
-      if (!payload) return;
-      try { onEvent(JSON.parse(payload)); } catch { /* skip malformed */ }
-    };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const events = buf.split(eventSep);
-      buf = events.pop() ?? "";
-      for (const ev of events) dispatch(ev);
-    }
-    if (buf.trim()) dispatch(buf);
-    onEvent({ type: "stop", reason: "stream_end" });
-  }).catch((err) => {
-    if (err?.name !== "AbortError") {
-      onEvent({ type: "stop", reason: `fetch_error:${String(err)}` });
-    }
-  });
-  return () => ctrl.abort();
-}
-
-export function chatStream(
-  msg: string, session_id: string, persona = "marketing",
-  onEvent: (e: { type: string; [k: string]: unknown }) => void,
-): () => void {
-  // Backend ChatRequest expects `message` + `persona_id` (Pydantic). Sending
-  // `msg`/`persona` made every chat round-trip 422 and the StationChatPanel
-  // appeared to "hang" because it only listened for `delta` events.
-  return sseStream(
-    "/chat",
-    { message: msg, session_id, persona_id: persona },
-    onEvent,
-  );
-}
+export const opsTrace     = (limit?: number) =>
+  getJson<TraceResponse>(limit ? `/ops/live/trace?limit=${limit}` : '/ops/live/trace');

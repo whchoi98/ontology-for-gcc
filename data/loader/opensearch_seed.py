@@ -45,7 +45,7 @@ CLASS_DESCRIPTIONS: list[dict] = [
 
 SCENARIO_DESCRIPTIONS: list[dict] = [
     {"code": "A", "title": "하이브리드 검색",   "ko": "자연어 쿼리를 BM25 (Nori 한국어 분석기) + Cohere KNN 임베딩으로 hybrid 검색. RRF fusion + Cohere rerank-v3 + Neptune 1-hop subgraph 시각화."},
-    {"code": "B", "title": "페르소나 챗봇",     "ko": "Bedrock Sonnet 4.6 + AgentCore Memory 단·장기 + Bedrock Guardrails 4 토픽 + 10 도구 호출 SSE 스트리밍."},
+    {"code": "B", "title": "페르소나 챗봇",     "ko": "Bedrock Claude Sonnet + AgentCore Memory 단·장기 + Bedrock Guardrails 4 토픽 + 10 도구 호출 SSE 스트리밍."},
     {"code": "C", "title": "인사이트 카드",     "ko": "Neptune 집계 쿼리 + Sonnet 자연어 요약 + AgentCore Code Interpreter matplotlib (NanumGothic) 차트 생성."},
     {"code": "D", "title": "페르소나 매칭",     "ko": "Customer KPI × Persona 가중치 → 매칭 점수. 부서별 차별화 포인트 시각화."},
     {"code": "E", "title": "고객 클러스터링",   "ko": "KMeans 6 군집 + LLM 라벨링 + Neptune Cluster 노드 write-back. 충성·가격민감·도시·디젤 등."},

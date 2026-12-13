@@ -9,7 +9,9 @@ from api.services.insights_pipeline import (
     aggregate_fuel_grade_trend,
     render_trend_chart,
 )
-from api.services.bedrock import converse, ConverseRequest
+import logging
+
+from api.services.bedrock import converse, ConverseRequest, text_of
 from api.services.persona import system_prompt
 
 router = APIRouter(prefix='/api/insights', tags=['insights'])
@@ -36,11 +38,12 @@ def _summarize(persona_id: Optional[str], rows: list) -> str:
         out = converse(ConverseRequest(
             system=sys,
             messages=[{'role': 'user', 'content': [{'text': msg}]}],
-            max_tokens=2048,
+            max_tokens=4096,
         ))
-        return out['output']['message']['content'][0]['text']
+        return text_of(out)
     except Exception as e:
-        return f'(요약 생성 실패: {type(e).__name__}: {e})'
+        logging.getLogger("gcc.insights").warning("insights summary failed: %s: %s", type(e).__name__, e)
+        return f'(요약을 생성하지 못했습니다: {type(e).__name__})'
 
 
 @router.post('/stream')

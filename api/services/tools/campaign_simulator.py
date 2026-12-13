@@ -25,5 +25,6 @@ def run(input: dict, *, persona_id: str, session_id: str, cust_id):
         'duration_days': duration,
         'projected_conversion': round(proj_conv, 4),
         'baseline_roi_pct': round(avg_roi, 2),
-        'note': 'Bayesian point estimate; 시나리오 G에서 분포 시각화',
+        'note': ('캠페인 집계 평균 전환율 × 쿠폰 금액 배수(500원당 1배, 최대 5배) 추정치. '
+                 '세그먼트와 기간은 계산에 반영하지 않음'),
     }

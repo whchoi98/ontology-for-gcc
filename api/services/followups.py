@@ -6,7 +6,7 @@ SSE result 이벤트의 `suggested_followups` 필드로 클라이언트에 전�
 from __future__ import annotations
 import logging
 
-from api.services.bedrock import ConverseRequest, converse
+from api.services.bedrock import ConverseRequest, converse, text_of
 
 log = logging.getLogger("gcc.followups")
 
@@ -46,11 +46,10 @@ def generate(assistant_text: str, persona_id: str, last_user_msg: str) -> list[s
         req = ConverseRequest(
             system=_SYSTEM,
             messages=[{'role': 'user', 'content': [{'text': user}]}],
-            temperature=0.7,
-            max_tokens=300,
+            # Three short lines, but thinking counts toward the budget.
+            max_tokens=1024,
         )
-        resp = converse(req)
-        text = resp['output']['message']['content'][0]['text']
+        text = text_of(converse(req))
     except Exception as e:
         log.warning("followups generation failed: %s: %s", type(e).__name__, e)
         return []

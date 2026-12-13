@@ -12,6 +12,7 @@ from typing import Any
 from fastapi import APIRouter
 
 from api.aws_clients import session
+from api.config import settings
 
 log = logging.getLogger("gcc.ops.resources")
 router = APIRouter(prefix='/api/ops', tags=['ops_resources'])
@@ -243,7 +244,8 @@ def _bedrock_status() -> dict:
     return {
         'service': 'Amazon Bedrock',
         'kind': 'ai',
-        'chat_model': os.environ.get('BEDROCK_CHAT_MODEL_ID', 'global.anthropic.claude-sonnet-4-6'),
+        'chat_model': settings.BEDROCK_CHAT_MODEL_ID,
+        'chat_effort': settings.sonnet_effort or 'default',
         'embed_model': os.environ.get('BEDROCK_EMBED_MODEL_ID', 'global.cohere.embed-v4:0'),
         'guardrail_id': os.environ.get('BEDROCK_GUARDRAIL_ID'),
     }

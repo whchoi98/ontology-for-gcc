@@ -3,14 +3,55 @@
 Plan 3 Task 3.4.1 / ADR 0006. Replaces the legacy mfg-template AgentRunner.
 """
 from __future__ import annotations
+import json
+import logging
+import time
 from collections import deque
 from typing import Any, Optional
 
+log = logging.getLogger("gcc.agent")
+
 _TRACE_BUF: deque = deque(maxlen=200)
+
+# Backstop for every tool result. An unbounded result is echoed into the next
+# Converse request as a toolResult (ValidationException / context overflow).
+MAX_TOOL_RESULT_BYTES = 40_000
+
+
+def bound_tool_result(name: str, result: Any) -> dict:
+    """``result`` as a JSON object the model can take: unchanged when small,
+    otherwise a truncated preview with a marker the model can reason about."""
+    if not isinstance(result, dict):
+        result = {'result': result}
+    try:
+        encoded = json.dumps(result, ensure_ascii=False, default=str)
+    except (TypeError, ValueError) as e:
+        return {'error': f'tool result not serializable: {type(e).__name__}'}
+    size = len(encoded.encode('utf-8'))
+    if size <= MAX_TOOL_RESULT_BYTES:
+        # Round-trip so values json can only stringify (datetime, Decimal)
+        # reach Bedrock as JSON.
+        return json.loads(encoded)
+    log.warning("tool %s result truncated: %d bytes > %d", name, size, MAX_TOOL_RESULT_BYTES)
+    # Character slice, then trim until the UTF-8 encoding fits.
+    preview = encoded[:MAX_TOOL_RESULT_BYTES]
+    while len(preview.encode('utf-8')) > MAX_TOOL_RESULT_BYTES - 512:
+        preview = preview[: int(len(preview) * 0.9)]
+    return {
+        'truncated': True,
+        'original_bytes': size,
+        'preview': preview,
+        'note': 'Tool result exceeded the size limit and was truncated; '
+                'narrow the request (fewer rows / fields) if more detail is needed.',
+    }
 
 
 def trace_log(name: str, input: dict, output: Any, ms: int) -> None:
-    _TRACE_BUF.append({'tool': name, 'input': input, 'output': output, 'ms': ms})
+    """One tool call: ``ts`` is the epoch second it finished, ``ms`` how long it ran."""
+    _TRACE_BUF.append({
+        'tool': name, 'input': input, 'output': output, 'ms': ms,
+        'ts': round(time.time(), 3),
+    })
 
 
 def get_trace_buf() -> list:
@@ -170,7 +211,8 @@ def dispatch(
     """Route a single tool call to the matching `tools/<name>.py` module.
 
     Records every call into ``_TRACE_BUF`` (with ms duration) and returns the
-    tool's output dict. Unknown tool names produce ``{'error': ...}``.
+    tool's output as a JSON object, bounded by ``MAX_TOOL_RESULT_BYTES``.
+    An unknown tool name or a tool that raises produces ``{'error': ...}``.
     """
     import time
     t0 = time.monotonic()
@@ -194,7 +236,14 @@ def dispatch(
     fn = routes.get(name)
     if not fn:
         return {'error': f'unknown tool: {name}'}
-    out = fn(input, persona_id=persona_id, session_id=session_id, cust_id=cust_id)
+    try:
+        out = fn(input, persona_id=persona_id, session_id=session_id, cust_id=cust_id)
+    except Exception as e:
+        # The model gets the failure as the tool's result and can say so or try
+        # another tool; the turn goes on.
+        log.warning("tool %s raised: %s: %s", name, type(e).__name__, e)
+        out = {'error': f'{type(e).__name__}: {str(e)[:300]}'}
+    out = bound_tool_result(name, out)
     ms = int((time.monotonic() - t0) * 1000)
     trace_log(name, input, out, ms)
     return out

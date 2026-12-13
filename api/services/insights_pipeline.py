@@ -1,4 +1,4 @@
-"""Neptune 집계 → matplotlib 차트 (Code Interpreter + 로컬 fallback) + Sonnet 4.6 요약.
+"""Neptune 집계 → matplotlib 차트 (Code Interpreter + 로컬 fallback) + Bedrock 요약.
 
 property-join fallback — Plan 5 polish: switch to graph traversal once full
 edges loaded. We aggregate FuelTransaction directly without the AT/REFUELED

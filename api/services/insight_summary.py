@@ -1,14 +1,15 @@
-"""공통 Sonnet 4.6 인사이트 요약 helper — 모든 시나리오 페이지의 5섹션 markdown 생성.
+"""공통 인사이트 요약 helper — 모든 시나리오 페이지의 5섹션 markdown 생성.
 
-max_tokens=2048: 5섹션 × 2-3문장 + "권고 3건" 한국어 응답은 1024로는 부족해
-중간 절단 (stop_reason=max_tokens) 발생. 2048도 평균 ~18-22초로 CloudFront
-30초 idle timeout 안전 마진 안.
+모델은 `settings.BEDROCK_CHAT_MODEL_ID` (Claude Sonnet 5.5, ADR-0023). 답하기 전의
+thinking 도 max_tokens 에 포함되므로 예산은 넉넉하게 둔다 (sync 4096 / stream 8192).
+예산이 작으면 본문이 나오기 전에 stop_reason=max_tokens 로 끝난다. 길이는 프롬프트
+("각 섹션 2-3문장") 가 정하고, max_tokens 는 상한일 뿐이다.
 """
 from __future__ import annotations
 import logging
 from typing import Optional
 
-from api.services.bedrock import converse, converse_stream, ConverseRequest
+from api.services.bedrock import converse, stream_text, text_of, ConverseRequest
 from api.services.persona import system_prompt
 
 log = logging.getLogger("gcc.insight_summary")
@@ -21,7 +22,7 @@ def summarize(
     data_summary: str,
     sources: list[str],
     extra_instruction: str = '',
-    max_tokens: int = 2048,
+    max_tokens: int = 4096,
 ) -> str:
     """5 섹션 markdown 인사이트 생성.
 
@@ -54,12 +55,11 @@ def summarize(
             system=sys,
             messages=[{'role': 'user', 'content': [{'text': msg}]}],
             max_tokens=max_tokens,
-            temperature=0.3,
         ))
-        return out['output']['message']['content'][0]['text']
+        return text_of(out)
     except Exception as e:
-        log.warning("insight summary failed for %s: %s", scenario_code, e)
-        return f'(Sonnet 인사이트 생성 실패: {type(e).__name__}: {e})'
+        log.warning("insight summary failed for %s: %s: %s", scenario_code, type(e).__name__, e)
+        return f'(요약을 생성하지 못했습니다: {type(e).__name__})'
 
 
 def _prompt(title: str, data_summary: str, src_str: str, extra_instruction: str) -> str:
@@ -89,19 +89,20 @@ def summarize_stream(
     data_summary: str,
     sources: list[str],
     extra_instruction: str = '',
-    max_tokens: int = 4096,
+    max_tokens: int = 8192,
 ):
-    """Yield text chunks from streaming Sonnet — for SSE pipelines.
+    """Yield text chunks from the streamed summary — for SSE pipelines.
 
     Use this when the page wants `delta` events for the insight summary.
     Same prompt shape as `summarize()`, just streamed token-by-token via
     Bedrock `converse_stream` so the user sees the report build live and
     CloudFront's 30s idle timeout never fires (each delta resets it).
 
-    max_tokens=4096 (vs sync `summarize` at 2048): each delta event resets
-    CloudFront's idle timer, so the total wall-clock can exceed 30s without
-    the connection being torn down. This unlocks richer 5-section reports
-    (~600 tokens/section average, 3 bullet-list 권고 with full reasoning).
+    Each delta event resets CloudFront's idle timer, so the total wall-clock
+    can exceed 30s without the connection being torn down. The one silent
+    stretch is the model's thinking before the first text; `GCC_SONNET_EFFORT`
+    (`low` by default) keeps it short. A response cut at max_tokens or refused
+    ends with a line that says so (`bedrock.stream_text`).
     """
     sys = system_prompt(persona_id, scenario_code)
     src_str = ', '.join(sources) if sources else 'real'
@@ -109,15 +110,9 @@ def summarize_stream(
         system=sys,
         messages=[{'role': 'user', 'content': [{'text': _prompt(title, data_summary, src_str, extra_instruction)}]}],
         max_tokens=max_tokens,
-        temperature=0.3,
     )
     try:
-        for ev in converse_stream(req):
-            if 'contentBlockDelta' in ev:
-                delta = ev['contentBlockDelta'].get('delta') or {}
-                text = delta.get('text')
-                if text:
-                    yield text
+        yield from stream_text(req)
     except Exception as e:
-        log.warning("insight summary stream failed for %s: %s", scenario_code, e)
-        yield f'\n\n(인사이트 스트림 실패: {type(e).__name__}: {e})'
+        log.warning("insight summary stream failed for %s: %s: %s", scenario_code, type(e).__name__, e)
+        yield f'\n\n(요약 생성이 중간에 실패했습니다: {type(e).__name__})'

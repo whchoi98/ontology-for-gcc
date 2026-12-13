@@ -31,3 +31,150 @@ def test_rerank_falls_back_to_input_order_on_error():
         mc.return_value.invoke_model.side_effect = Exception('rerank down')
         out = rerank('query', docs)
         assert [d['text'] for d in out] == ['a', 'b', 'c']
+
+
+# ---- Claude Sonnet 5.5 request and response shape (ADR-0023) ----------------
+
+from api.services import bedrock as bedrock_mod
+from api.services.bedrock import (
+    StreamedMessage, _kwargs, stop_note, stream_text, text_of,
+)
+
+_MSG = [{'role': 'user', 'content': [{'text': 'q'}]}]
+
+
+def test_request_carries_no_sampling_parameters():
+    kw = _kwargs(ConverseRequest(system='s', messages=_MSG, max_tokens=1024))
+    assert kw['inferenceConfig'] == {'maxTokens': 1024}
+    assert 'temperature' not in ConverseRequest.model_fields
+
+
+def test_effort_is_sent_as_output_config():
+    # The uppercase names on Settings are read-only properties; patch the fields.
+    sonnet = 'global.anthropic.claude-sonnet-5-5'
+    with patch.object(bedrock_mod.settings, 'sonnet_effort', 'low'):
+        default = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet))
+        override = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet, effort='high'))
+    with patch.object(bedrock_mod.settings, 'sonnet_effort', ''):
+        model_default = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet))
+    assert default['modelId'] == 'global.anthropic.claude-sonnet-5-5'
+    assert default['additionalModelRequestFields'] == {'output_config': {'effort': 'low'}}
+    assert override['additionalModelRequestFields'] == {'output_config': {'effort': 'high'}}
+    # empty effort = the model's own default: the field is not sent
+    assert 'additionalModelRequestFields' not in model_default
+
+
+def test_chat_model_defaults_to_sonnet_5_5(monkeypatch):
+    import os
+    monkeypatch.delenv('BEDROCK_CHAT_MODEL_ID', raising=False)
+    assert bedrock_mod.settings.BEDROCK_CHAT_MODEL_ID == bedrock_mod.settings.sonnet_model
+    if 'GCC_SONNET_MODEL_ID' not in os.environ:
+        assert bedrock_mod.settings.sonnet_model == 'global.anthropic.claude-sonnet-5-5'
+
+
+def test_effort_is_left_out_for_models_that_reject_it():
+    kw = _kwargs(ConverseRequest(
+        system='s', messages=_MSG, model_id='global.anthropic.claude-haiku-4-5-20251001-v1:0',
+    ))
+    assert 'additionalModelRequestFields' not in kw
+
+
+def test_tool_specs_become_tool_config():
+    specs = [{'toolSpec': {'name': 't', 'description': 'd', 'inputSchema': {'json': {'type': 'object'}}}}]
+    assert _kwargs(ConverseRequest(system='s', messages=_MSG, tool_specs=specs))['toolConfig'] == {'tools': specs}
+    assert 'toolConfig' not in _kwargs(ConverseRequest(system='s', messages=_MSG))
+
+
+def test_text_of_skips_a_leading_reasoning_block():
+    resp = {'output': {'message': {'content': [
+        {'reasoningContent': {'reasoningText': {'text': 'thinking', 'signature': 's'}}},
+        {'text': '첫 문장. '},
+        {'text': '둘째 문장.'},
+    ]}}}
+    assert text_of(resp) == '첫 문장. 둘째 문장.'
+
+
+def test_text_of_is_empty_for_a_response_without_text():
+    assert text_of({'output': {'message': {'content': []}}, 'stopReason': 'refusal'}) == ''
+    assert text_of({}) == ''
+    assert text_of(None) == ''
+
+
+def test_stop_note_only_for_abnormal_stops():
+    for normal in (None, 'end_turn', 'stop_sequence', 'tool_use'):
+        assert stop_note(normal) is None
+    for abnormal in ('max_tokens', 'refusal', 'guardrail_blocked', 'max_iterations', 'bedrock_error',
+                     'model_context_window_exceeded', 'something_new'):
+        assert stop_note(abnormal)
+
+
+def test_streamed_message_rebuilds_blocks_in_stream_order():
+    msg = StreamedMessage()
+    chunks = [msg.feed(ev) for ev in [
+        {'messageStart': {'role': 'assistant'}},
+        {'contentBlockDelta': {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'text': 'a'}}}},
+        {'contentBlockDelta': {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'text': 'b'}}}},
+        {'contentBlockDelta': {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'signature': 'SIG'}}}},
+        {'contentBlockStop': {'contentBlockIndex': 0}},
+        {'contentBlockDelta': {'contentBlockIndex': 1, 'delta': {'text': '먼저 '}}},
+        {'contentBlockDelta': {'contentBlockIndex': 1, 'delta': {'text': '조회합니다'}}},
+        {'contentBlockStart': {'contentBlockIndex': 2, 'start': {'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup'}}}},
+        {'contentBlockDelta': {'contentBlockIndex': 2, 'delta': {'toolUse': {'input': '{"q":'}}}},
+        {'contentBlockDelta': {'contentBlockIndex': 2, 'delta': {'toolUse': {'input': ' "x"}'}}}},
+        {'contentBlockStart': {'contentBlockIndex': 3, 'start': {'toolUse': {'toolUseId': 't2', 'name': 'memory_recall'}}}},
+        {'messageStop': {'stopReason': 'tool_use'}},
+        {'metadata': {'usage': {}}},
+    ]]
+    assert [c for c in chunks if c] == ['먼저 ', '조회합니다']
+    assert msg.stop_reason == 'tool_use'
+    assert msg.text() == '먼저 조회합니다'
+    assert msg.tool_uses() == [
+        {'toolUseId': 't1', 'name': 'kb_lookup', 'input': {'q': 'x'}},
+        {'toolUseId': 't2', 'name': 'memory_recall', 'input': {}},
+    ]
+    assert msg.content() == [
+        {'reasoningContent': {'reasoningText': {'text': 'ab', 'signature': 'SIG'}}},
+        {'text': '먼저 조회합니다'},
+        {'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup', 'input': {'q': 'x'}}},
+        {'toolUse': {'toolUseId': 't2', 'name': 'memory_recall', 'input': {}}},
+    ]
+
+
+def test_streamed_message_keeps_redacted_reasoning_bytes():
+    msg = StreamedMessage()
+    msg.feed({'contentBlockDelta': {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'redactedContent': b'\x01\x02'}}}})
+    msg.feed({'contentBlockDelta': {'contentBlockIndex': 1, 'delta': {'text': '답'}}})
+    assert msg.content() == [
+        {'reasoningContent': {'redactedContent': b'\x01\x02'}},
+        {'text': '답'},
+    ]
+
+
+def test_streamed_message_drops_unsigned_reasoning_and_bad_tool_json():
+    msg = StreamedMessage()
+    msg.feed({'contentBlockDelta': {'contentBlockIndex': 0, 'delta': {'reasoningContent': {'text': 'cut short'}}}})
+    msg.feed({'contentBlockStart': {'contentBlockIndex': 1, 'start': {'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup'}}}})
+    msg.feed({'contentBlockDelta': {'contentBlockIndex': 1, 'delta': {'toolUse': {'input': '{"q": '}}}})
+    msg.feed({'messageStop': {'stopReason': 'max_tokens'}})
+    # a reasoning block without its signature cannot be replayed
+    assert msg.content() == [{'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup', 'input': {}}}]
+    assert msg.text() == ''
+
+
+def test_stream_text_skips_reasoning_and_flags_a_cut_answer():
+    def events(stop):
+        return iter([
+            {'contentBlockDelta': {'delta': {'reasoningContent': {'text': 'hidden'}}}},
+            {'contentBlockDelta': {'delta': {'text': '요약 '}}},
+            {'contentBlockDelta': {'delta': {'text': '본문'}}},
+            {'messageStop': {'stopReason': stop}},
+        ])
+
+    req = ConverseRequest(system='s', messages=_MSG)
+    with patch('api.services.bedrock.converse_stream', side_effect=lambda r: events('end_turn')):
+        assert list(stream_text(req)) == ['요약 ', '본문']
+    with patch('api.services.bedrock.converse_stream', side_effect=lambda r: events('max_tokens')):
+        out = list(stream_text(req))
+    assert out[:2] == ['요약 ', '본문']
+    assert stop_note('max_tokens') in out[2]
+    assert 'hidden' not in ''.join(out)

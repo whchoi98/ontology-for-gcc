@@ -1,4 +1,4 @@
-# api/routers/campaign_roi.py — 시나리오 G: 캠페인 ROI 시뮬레이터 + Bayesian 분포 차트
+# api/routers/campaign_roi.py — 시나리오 G: 캠페인 ROI 시뮬레이터 + 전환율 분포 차트
 from __future__ import annotations
 import base64
 from typing import Optional
@@ -42,7 +42,7 @@ def _render_locally(mu: float) -> str:
         ax.hist(samples, bins=40, color='#3b82f6', alpha=0.7, edgecolor='#1e40af')
         ax.axvline(mu, color='#ef4444', linestyle='--', linewidth=2,
                    label='point estimate {:.3f}'.format(mu))
-        ax.set_title('전환률 분포 (Bayesian posterior)', fontsize=12)
+        ax.set_title('전환율 분포 (정규분포 가정)', fontsize=12)
         ax.set_xlabel('conversion rate')
         ax.set_ylabel('frequency')
         ax.legend()
@@ -69,7 +69,7 @@ def _render_distribution_chart(mu: float) -> str:
         "ax.hist(samples, bins=40, color='#3b82f6', alpha=0.7)\n"
         "ax.axvline(mu, color='red', linestyle='--', "
         "label='point estimate {:.3f}'.format(mu))\n"
-        "ax.set_title('전환률 분포 (Bayesian 추정)')\n"
+        "ax.set_title('전환율 분포 (정규분포 가정)')\n"
         "ax.set_xlabel('conversion rate'); ax.set_ylabel('density'); ax.legend()\n"
         "plt.tight_layout(); plt.savefig('out.png', dpi=120)\n"
     )
@@ -83,7 +83,8 @@ def _render_distribution_chart(mu: float) -> str:
 
 
 _SOURCES = ['synthetic:CampaignSim', 'real:CampaignAggregation']
-_EXTRA = 'Bayesian 분포 시뮬 결과의 신뢰성, 쿠폰액 한계 효용, 캠페인 기간·세그먼트 선택 권고.'
+_EXTRA = ('추정 방식(캠페인 집계 평균 전환율 × 쿠폰 금액 배수, 분포는 정규분포 가정)의 한계, '
+          '쿠폰액 한계 효용, 캠페인 기간·세그먼트 선택 권고.')
 
 
 def _data_summary(req: RoiRequest, point: dict) -> str:
@@ -116,7 +117,7 @@ async def simulate_stream(req: RoiRequest) -> StreamingResponse:
     """SSE: simulating → chart_render → summary_streaming → result."""
     async def gen():
         yield ('phase', {'name': 'computing',
-                         'desc': f'쿠폰 {req.coupon_amt}원 × {req.duration_days}일 Bayesian 시뮬'})
+                         'desc': f'쿠폰 {req.coupon_amt}원 × {req.duration_days}일 전환율 추정'})
         point = sim_run(
             req.model_dump(),
             persona_id=req.persona_id or 'marketing',

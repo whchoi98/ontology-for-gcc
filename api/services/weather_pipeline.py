@@ -12,7 +12,7 @@ from collections import defaultdict
 from typing import Optional
 
 from api.services.neptune import open_cypher
-from api.services.bedrock import converse, ConverseRequest
+from api.services.bedrock import converse, ConverseRequest, text_of
 from api.services.persona import system_prompt
 
 log = logging.getLogger("gcc.weather")
@@ -130,7 +130,7 @@ def _summarize(
     rows: list[dict],
     correlation: Optional[float],
 ) -> str:
-    """Bedrock Sonnet 4.6으로 부서 페르소나 어조의 한국어 인사이트 요약."""
+    """부서 페르소나 어조의 한국어 인사이트 요약 (Bedrock chat model)."""
     if not rows:
         return ''
     # 시도별 평균 거래/매출/기온/강수 요약 (Sonnet에 보낼 압축 통계).
@@ -156,7 +156,8 @@ def _summarize(
 
     sys = system_prompt(persona_id, 'N')
     target = f"{sido_nm} 시도" if sido_nm else "전국 17 시도"
-    # max_tokens 1024 + sido_stats 5개 + 짧은 prompt → 응답 ~10-15초로 단축.
+    # sido_stats 5개 + 짧은 prompt 로 응답을 짧게 유지한다. max_tokens 는 thinking 을
+    # 포함한 상한이라 넉넉히 둔다 (ADR-0023).
     msg = (
         f"대상={target}, Pearson r={correlation if correlation is not None else 'N/A'}, rows={len(rows)}\n"
         f"통계: {sido_stats[:5]}\n\n"
@@ -168,13 +169,12 @@ def _summarize(
         out = converse(ConverseRequest(
             system=sys,
             messages=[{'role': 'user', 'content': [{'text': msg}]}],
-            max_tokens=1024,
-            temperature=0.3,
+            max_tokens=4096,
         ))
-        return out['output']['message']['content'][0]['text']
+        return text_of(out)
     except Exception as e:
-        log.warning("weather summary failed: %s", e)
-        return f'(Sonnet 요약 생성 실패: {type(e).__name__})'
+        log.warning("weather summary failed: %s: %s", type(e).__name__, e)
+        return f'(요약을 생성하지 못했습니다: {type(e).__name__})'
 
 
 def join_weather_tx(weather_rows: list[dict], tx_by_key: dict) -> list[dict]:

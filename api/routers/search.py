@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.bedrock import embed, rerank
 from api.services.opensearch import hybrid_search
@@ -23,10 +23,14 @@ log = logging.getLogger("gcc.search")
 router = APIRouter(prefix='/api', tags=['search'])
 
 
+# web/lib/input-limits.ts mirrors this (tests/api/test_web_contract.py).
+QUERY_MAX_CHARS = 500
+
+
 class SearchRequest(BaseModel):
-    query: str
+    query: str = Field(min_length=1, max_length=QUERY_MAX_CHARS)
     persona_id: Optional[str] = 'marketing'
-    size: int = 10
+    size: int = Field(default=10, ge=1, le=50)
 
 
 def _hop1_subgraph_by_classes(class_names: list[str]) -> dict:

@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.journey_pipeline import build_journey
 from api.services.insight_summary import summarize, summarize_stream
@@ -13,8 +13,12 @@ from api.services.sse import stream_phases
 router = APIRouter(prefix='/api/journey', tags=['journey'])
 
 
+# Mirrored in web/lib/input-limits.ts (tests/api/test_web_contract.py).
+CUST_ID_MAX_CHARS = 64
+
+
 class JourneyRequest(BaseModel):
-    cust_id: str
+    cust_id: str = Field(..., max_length=CUST_ID_MAX_CHARS)
     persona_id: Optional[str] = 'marketing'
 
 

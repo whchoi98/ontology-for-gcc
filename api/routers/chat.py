@@ -1,167 +1,231 @@
 """POST /api/chat — Converse 다회차 + 10 도구 + Memory + Guardrail (SSE).
 
 Plan 3 Task 3.4.3 — replaces the legacy mfg-template chat router.
+
+One turn, as SSE events (`{"type": ..., "data": {...}}`):
+
+    log     {guardrail: 'INPUT'|'OUTPUT', violations: [...], blocked: bool}
+    log     {guardrail_error: 'INPUT'|'OUTPUT'}      the check could not run
+    phase   {name: 'turn_start', persona}
+    delta   {text}                                   answer text as it arrives
+    log     {tool_call: name, input}
+    log     {tool_result: name, output_summary}
+    log     {bedrock_error: <exception type>}
+    result  {final_text, stop_reason, stop_note, iterations, trace,
+             suggested_followups}
+    final   {ok}
+
+`stop_reason` is `end_turn` for a complete answer. Anything else
+(`max_tokens`, `refusal`, `guardrail_blocked`, `max_iterations`,
+`bedrock_error`, …) is a turn the client must not replay as context;
+`stop_note` is the sentence to show for it. @see ADR-0023
 """
 from __future__ import annotations
-import json
+import logging
 import os
+import time
 from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
-from api.services.bedrock import converse_stream, ConverseRequest
+from api.services.bedrock import converse_stream, ConverseRequest, StreamedMessage, stop_note
 from api.services.persona import system_prompt
-from api.services.agent import TOOL_SPECS, dispatch, get_trace_buf
+from api.services.agent import TOOL_SPECS, dispatch
 from api.services.agentcore import write_event
-from api.services.guardrails import apply as guardrail_apply
+from api.services.guardrails import check as guardrail_check
 from api.services.ops_metrics import push_guardrail
 from api.services.sse import stream_phases
 from api.services.followups import generate as generate_followups
 
+log = logging.getLogger("gcc.chat")
+
 router = APIRouter(prefix='/api', tags=['chat'])
+
+# web/lib/input-limits.ts mirrors this (tests/api/test_web_contract.py).
+MESSAGE_MAX_CHARS = 4000
+# Prior messages taken from the client per request (20 turns).
+HISTORY_MAX_MESSAGES = 40
+# Model rounds per turn: each round is one Converse call, tools run between.
+MAX_ROUNDS = 6
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=MESSAGE_MAX_CHARS)
     persona_id: Optional[str] = 'marketing'
-    session_id: str = 'default'
-    cust_id: Optional[str] = None
-    history: list = []  # 이전 turn (Bedrock messages 형식)
+    session_id: str = Field(default='default', max_length=128)
+    cust_id: Optional[str] = Field(default=None, max_length=64)
+    history: list = Field(default_factory=list)  # 이전 turn (Bedrock messages 형식)
+
+    @field_validator('message')
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError('message must not be blank')
+        return v
 
 
 def _memory_id() -> str:
     return os.environ.get('AGENTCORE_MEMORY_ID', '')
 
 
+def _history(raw: list) -> list[dict]:
+    """Prior turns as Bedrock messages: text only, alternating, user first.
+
+    The client holds the conversation, so what it sends is not trusted as is.
+    Tool and reasoning blocks are dropped (a toolUse without its toolResult is
+    rejected, and a reasoning block is only valid in the request that produced
+    it), empty messages are skipped, and two messages of the same role in a row
+    keep the later one — an unanswered question must not sit next to the new one.
+    """
+    out: list[dict] = []
+    for m in raw[-HISTORY_MAX_MESSAGES:]:
+        if not isinstance(m, dict) or m.get('role') not in ('user', 'assistant'):
+            continue
+        content = m.get('content')
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = ''.join(
+                b['text'] for b in content
+                if isinstance(b, dict) and isinstance(b.get('text'), str)
+            )
+        else:
+            continue
+        text = text.strip()
+        if not text:
+            continue
+        msg = {'role': m['role'], 'content': [{'text': text}]}
+        if out and out[-1]['role'] == msg['role']:
+            out[-1] = msg
+        else:
+            out.append(msg)
+    while out and out[0]['role'] != 'user':
+        out.pop(0)
+    while out and out[-1]['role'] != 'assistant':
+        out.pop()
+    return out
+
+
+def _summary(output: object) -> str:
+    return str(output)[:200]
+
+
 @router.post('/chat')
 async def chat(req: ChatRequest):
-    async def gen():
-        # 1) input guardrail
-        cleaned, violations = guardrail_apply(req.message, source='INPUT')
-        if violations:
-            yield ('log', {'guardrail': 'INPUT', 'violations': violations})
-            push_guardrail('INPUT', violations, cleaned)
+    # A plain generator: every step blocks (Bedrock stream, Neptune, tools), and
+    # stream_phases iterates sync generators in a worker thread, so a long
+    # answer does not hold the event loop.
+    def gen():
+        persona = req.persona_id or 'marketing'
+
+        def result(text: str, rounds: int, stop_reason: str, trace: list, followups: list) -> tuple:
+            return ('result', {
+                'final_text': text,
+                'stop_reason': stop_reason,
+                'stop_note': stop_note(stop_reason),
+                'iterations': rounds,
+                'trace': trace,
+                'suggested_followups': followups,
+            })
+
+        # 1) input guardrail — the question only (tool results are not re-screened)
+        verdict = guardrail_check(req.message, source='INPUT')
+        if verdict.failed:
+            yield ('log', {'guardrail_error': 'INPUT'})
+        if verdict.violations:
+            yield ('log', {'guardrail': 'INPUT', 'violations': verdict.violations,
+                           'blocked': verdict.blocked})
+            push_guardrail('INPUT', verdict.violations, verdict.text)
+        if verdict.blocked:
+            # A blocked question reaches neither the model nor the memory store.
+            # The guardrail's message is the answer.
+            yield ('delta', {'text': verdict.text})
+            yield result(verdict.text, 0, 'guardrail_blocked', [], [])
+            return
+        question = verdict.text  # unchanged, or with sensitive values masked
 
         # 2) memory write (user turn)
-        write_event(
-            _memory_id(), req.persona_id or 'marketing',
-            req.session_id, 'user', cleaned, req.cust_id,
-        )
+        write_event(_memory_id(), persona, req.session_id, 'user', question, req.cust_id)
 
         sys_prompt = system_prompt(req.persona_id, 'B')
-        messages = list(req.history) + [
-            {'role': 'user', 'content': [{'text': cleaned}]},
+        messages = _history(req.history) + [
+            {'role': 'user', 'content': [{'text': question}]},
         ]
 
         yield ('phase', {'name': 'turn_start', 'persona': req.persona_id})
 
-        # 3) Converse loop with tool use (max 6 iterations)
-        max_iters = 6
-        assistant_chunks: list = []
-        it = 0
-        for it in range(max_iters):
-            req_b = ConverseRequest(
-                system=sys_prompt, messages=messages, tool_specs=TOOL_SPECS,
-            )
-            tool_calls_buffer: list = []
-            assistant_chunks = []
-            stop_reason: Optional[str] = None
-
+        # 3) Converse loop with tool use. The assistant message of each round is
+        # appended as StreamedMessage rebuilt it — reasoning blocks included, in
+        # stream order — or the next round is rejected.
+        answer = ''
+        stop_reason = 'max_iterations'
+        rounds = 0
+        trace: list = []
+        while rounds < MAX_ROUNDS:
+            rounds += 1
+            msg = StreamedMessage()
             try:
-                stream = converse_stream(req_b)
+                for ev in converse_stream(ConverseRequest(
+                    system=sys_prompt, messages=messages, tool_specs=TOOL_SPECS,
+                )):
+                    chunk = msg.feed(ev)
+                    if chunk:
+                        yield ('delta', {'text': chunk})
             except Exception as e:
-                yield ('log', {'bedrock_error': str(e)[:200]})
+                log.exception("chat round %d failed: %s: %s", rounds, type(e).__name__, e)
+                yield ('log', {'bedrock_error': type(e).__name__})
+                answer = msg.text()
+                stop_reason = 'bedrock_error'
                 break
 
-            for ev in stream:
-                if 'contentBlockStart' in ev:
-                    block = ev['contentBlockStart']
-                    start = block.get('start') or {}
-                    if 'toolUse' in start:
-                        tu = start['toolUse']
-                        tool_calls_buffer.append({
-                            'name': tu.get('name', ''),
-                            'toolUseId': tu.get('toolUseId', ''),
-                            'input': '',
-                        })
-                elif 'contentBlockDelta' in ev:
-                    delta = ev['contentBlockDelta'].get('delta') or {}
-                    if 'text' in delta:
-                        assistant_chunks.append(delta['text'])
-                        yield ('delta', {'text': delta['text']})
-                    elif 'toolUse' in delta and tool_calls_buffer:
-                        tool_calls_buffer[-1]['input'] += delta['toolUse'].get('input', '')
-                elif 'messageStop' in ev:
-                    stop_reason = ev['messageStop'].get('stopReason')
+            answer = msg.text()
+            content = msg.content()
+            if content:
+                messages.append({'role': 'assistant', 'content': content})
 
-            # Assistant content는 text 블록 + toolUse 블록을 모두 포함해야 다음 turn의
-            # toolResult가 ConverseStream validation을 통과한다 (이전엔 text만 보존해
-            # toolUse N개 ↔ toolResult N개 mismatch로 ValidationException 발생).
-            parsed_tool_calls: list = []
-            for tc in tool_calls_buffer:
-                try:
-                    input_dict = json.loads(tc['input']) if tc['input'] else {}
-                except json.JSONDecodeError:
-                    input_dict = {}
-                parsed_tool_calls.append({**tc, 'input_dict': input_dict})
-
-            assistant_content: list = []
-            if assistant_chunks:
-                assistant_content.append({'text': ''.join(assistant_chunks)})
-            for tc in parsed_tool_calls:
-                assistant_content.append({'toolUse': {
-                    'toolUseId': tc['toolUseId'],
-                    'name': tc['name'],
-                    'input': tc['input_dict'],
-                }})
-            if assistant_content:
-                messages.append({'role': 'assistant', 'content': assistant_content})
-
-            if not tool_calls_buffer or stop_reason == 'end_turn':
+            tool_uses = msg.tool_uses()
+            if msg.stop_reason != 'tool_use' or not tool_uses:
+                # end_turn, or a stop that leaves nothing to run (max_tokens can
+                # cut a toolUse block short — its input is not run).
+                stop_reason = msg.stop_reason or 'unknown'
                 break
 
             # 4) tool dispatch
             tool_results: list = []
-            for tc in parsed_tool_calls:
-                input_dict = tc['input_dict']
-                yield ('log', {'tool_call': tc['name'], 'input': input_dict})
-                output = dispatch(
-                    tc['name'], input_dict,
-                    req.persona_id or 'marketing', req.session_id, req.cust_id,
-                )
-                yield ('log', {
-                    'tool_result': tc['name'],
-                    'output_summary': str(output)[:200],
-                })
-                tool_results.append({
-                    'toolUseId': tc['toolUseId'],
+            for tu in tool_uses:
+                yield ('log', {'tool_call': tu['name'], 'input': tu['input']})
+                t0 = time.monotonic()
+                output = dispatch(tu['name'], tu['input'], persona, req.session_id, req.cust_id)
+                trace.append({'tool': tu['name'], 'input': tu['input'],
+                              'ms': int((time.monotonic() - t0) * 1000)})
+                yield ('log', {'tool_result': tu['name'], 'output_summary': _summary(output)})
+                tool_results.append({'toolResult': {
+                    'toolUseId': tu['toolUseId'],
                     'content': [{'json': output}],
-                })
-            messages.append({
-                'role': 'user',
-                'content': [{'toolResult': tr} for tr in tool_results],
-            })
+                }})
+            messages.append({'role': 'user', 'content': tool_results})
+        log.info("chat persona=%s rounds=%d stop=%s tools=%d", persona, rounds, stop_reason, len(trace))
 
         # 5) output guardrail + memory write (assistant)
-        final_text = ''.join(assistant_chunks)
-        clean_out, viol = guardrail_apply(final_text, source='OUTPUT')
-        if viol:
-            yield ('log', {'guardrail': 'OUTPUT', 'violations': viol})
-            push_guardrail('OUTPUT', viol, final_text)
-        write_event(
-            _memory_id(), req.persona_id or 'marketing',
-            req.session_id, 'assistant', clean_out, req.cust_id,
-        )
+        final_text = answer
+        if final_text.strip():
+            out = guardrail_check(final_text, source='OUTPUT')
+            if out.failed:
+                yield ('log', {'guardrail_error': 'OUTPUT'})
+            if out.violations:
+                yield ('log', {'guardrail': 'OUTPUT', 'violations': out.violations,
+                               'blocked': out.blocked})
+                push_guardrail('OUTPUT', out.violations, out.text)
+            final_text = out.text
+            if out.blocked:
+                stop_reason = 'guardrail_blocked'
+            write_event(_memory_id(), persona, req.session_id, 'assistant', final_text, req.cust_id)
 
-        followups = generate_followups(clean_out, req.persona_id or 'marketing', cleaned)
+        # Follow-ups only for a complete answer.
+        followups = generate_followups(final_text, persona, question) if stop_reason == 'end_turn' else []
 
-        yield ('result', {
-            'final_text': clean_out,
-            'iterations': it + 1,
-            'trace': get_trace_buf()[-10:],
-            'suggested_followups': followups,
-        })
+        yield result(final_text, rounds, stop_reason, trace, followups)
 
     return StreamingResponse(stream_phases(gen()), media_type='text/event-stream')

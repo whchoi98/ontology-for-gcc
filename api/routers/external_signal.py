@@ -9,19 +9,27 @@ from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.neptune import open_cypher
-from api.services.bedrock import converse, converse_stream, ConverseRequest
+import logging
+
+from api.services.bedrock import converse, stream_text, text_of, ConverseRequest
 from api.services.persona import system_prompt
 from api.services.sse import stream_phases
+
+log = logging.getLogger("gcc.external_signal")
 
 router = APIRouter(prefix='/api/external-signal', tags=['external_signal'])
 
 
+# Mirrored in web/lib/input-limits.ts (tests/api/test_web_contract.py).
+CUST_ID_MAX_CHARS = 64
+
+
 class FuseRequest(BaseModel):
     persona_id: Optional[str] = 'strategy'
-    cust_id: Optional[str] = None  # None이면 cohort 평균
+    cust_id: Optional[str] = Field(None, max_length=CUST_ID_MAX_CHARS)  # None이면 cohort 평균
 
 
 def _query_neptune(cust_id: Optional[str]) -> list[dict]:
@@ -79,17 +87,14 @@ def _stream_text(persona_id: Optional[str], scenario: str, msg: str):
     req = ConverseRequest(
         system=sys,
         messages=[{'role': 'user', 'content': [{'text': msg}]}],
-        max_tokens=1024,
+        # A ceiling for thinking + text; the prompt sets the length (ADR-0023).
+        max_tokens=4096,
     )
     try:
-        for ev in converse_stream(req):
-            if 'contentBlockDelta' in ev:
-                delta = ev['contentBlockDelta'].get('delta') or {}
-                text = delta.get('text')
-                if text:
-                    yield text
+        yield from stream_text(req)
     except Exception as e:
-        yield f'\n\n(스트림 실패: {type(e).__name__}: {e})'
+        log.warning("external-signal stream failed: %s: %s", type(e).__name__, e)
+        yield f'\n\n(생성이 중간에 실패했습니다: {type(e).__name__})'
 
 
 @router.post('/fuse')
@@ -103,11 +108,12 @@ def fuse(req: FuseRequest) -> dict:
         out = converse(ConverseRequest(
             system=sys,
             messages=[{'role': 'user', 'content': [{'text': _narrative_msg(rows)}]}],
-            max_tokens=512,
+            max_tokens=2048,
         ))
-        narrative = out['output']['message']['content'][0]['text']
+        narrative = text_of(out)
     except Exception as e:
-        narrative = f'(narrative 생성 실패: {e})'
+        log.warning("external-signal narrative failed: %s: %s", type(e).__name__, e)
+        narrative = f'(설명을 생성하지 못했습니다: {type(e).__name__})'
     from api.services.insight_summary import summarize
     summary = summarize(
         req.persona_id, 'J', '외부 시그널 융합', f'fused_rows: {rows[:3]}',
@@ -135,7 +141,7 @@ async def fuse_stream(req: FuseRequest) -> StreamingResponse:
         yield ('phase', {'name': 'neptune_done', 'count': len(rows)})
 
         # ── Phase 3-4: Bedrock narrative (1단락)
-        yield ('phase', {'name': 'narrative_streaming', 'desc': 'Sonnet 4.6 narrative'})
+        yield ('phase', {'name': 'narrative_streaming'})
         narrative_chunks: list[str] = []
         for chunk in _stream_text(req.persona_id, 'J', _narrative_msg(rows)):
             narrative_chunks.append(chunk)
@@ -144,7 +150,7 @@ async def fuse_stream(req: FuseRequest) -> StreamingResponse:
         yield ('phase', {'name': 'narrative_done', 'len': len(narrative)})
 
         # ── Phase 5-6: Bedrock 5-section summary
-        yield ('phase', {'name': 'summary_streaming', 'desc': 'Sonnet 4.6 5섹션 인사이트'})
+        yield ('phase', {'name': 'summary_streaming'})
         summary_chunks: list[str] = []
         for chunk in _stream_text(req.persona_id, 'J', _summary_msg(rows)):
             summary_chunks.append(chunk)

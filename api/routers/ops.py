@@ -2,7 +2,7 @@
 
 Stub endpoints returning demo content for the 5 ops areas:
 - ingest:    데이터 적재
-- guardrail: 가드레일 4 토픽
+- guardrail: 가드레일 개입 기록
 - memory:    AgentCore Memory 히스토리
 - eval:      평가 결과
 - trace:     도구 호출 트레이스
@@ -10,7 +10,7 @@ Stub endpoints returning demo content for the 5 ops areas:
 from __future__ import annotations
 import random
 from datetime import datetime, timedelta
-from fastapi import APIRouter, Path
+from fastapi import APIRouter, Path, Query
 
 router = APIRouter(tags=["ops"])
 
@@ -136,8 +136,8 @@ def ops_eval_live() -> dict:
 
 
 @router.get("/ops/live/trace")
-def ops_trace_live() -> dict:
-    return _opsm.trace_timeline()
+def ops_trace_live(limit: int = Query(100, ge=1, le=200)) -> dict:
+    return _opsm.trace_timeline(limit)
 
 
 @router.get("/ops/live/guardrail")

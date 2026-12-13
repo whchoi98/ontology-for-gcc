@@ -4,7 +4,7 @@ from typing import Optional
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.services.weather_pipeline import (
     correlate_by_sido,
@@ -20,10 +20,15 @@ from api.services.sse import stream_phases
 router = APIRouter(prefix='/api/weather', tags=['weather'])
 
 
+# Mirrored in web/lib/input-limits.ts (tests/api/test_web_contract.py).
+NL_QUERY_MAX_CHARS = 500
+
+
 class CorrRequest(BaseModel):
     persona_id: Optional[str] = 'data-ai'
     sido_nm: Optional[str] = None
-    nl_query: Optional[str] = None  # 자유 자연어 질문 — Sonnet 인사이트 추가 instruction
+    # 자유 질문 — 요약 지시문에 그대로 들어간다
+    nl_query: Optional[str] = Field(None, max_length=NL_QUERY_MAX_CHARS)
 
 
 @router.post('/correlate')
@@ -70,7 +75,7 @@ async def correlate_stream(req: CorrRequest) -> StreamingResponse:
       3. joining — 시도·일자 단위 LEFT JOIN
       4. correlating — Pearson r(강수×거래)
       5. rendering_chart — matplotlib 산점도 + 시도별 평균
-      6. summary_streaming — Sonnet 4.6 5섹션 인사이트 (delta)
+      6. summary_streaming — 5섹션 인사이트 (delta)
       7. summary_done + result
     """
     async def gen():
@@ -103,9 +108,9 @@ async def correlate_stream(req: CorrRequest) -> StreamingResponse:
         yield ('phase', {'name': 'chart_ready',
                          'desc': f'r = {correlation if correlation is not None else "N/A"}'})
 
-        # ── 6. summary_streaming (Sonnet 4.6 5섹션, 4096 토큰)
+        # ── 6. summary_streaming (5섹션)
         yield ('phase', {'name': 'summary_streaming',
-                         'desc': 'Sonnet 4.6 풍부한 5섹션 인사이트'})
+                         'desc': '5섹션 인사이트'})
         base_extra = (
             '강수일 / 폭염일 / 폭설일 → 셀프 vs 풀서비스 / 등유 / 디젤 비중 변화 같은 cross-channel '
             '인사이트 강조. 시도별 차이 + 부서 KPI 시점 + 실행 가능 캠페인 권고.'

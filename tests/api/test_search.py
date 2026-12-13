@@ -45,3 +45,19 @@ def test_search_stream_yields_phases():
     assert b'"type": "phase"' in body
     assert b'"type": "result"' in body
     assert b'"type": "final"' in body
+
+
+def test_search_query_bounds():
+    from api.routers.search import QUERY_MAX_CHARS
+
+    fake = {'query': 'q', 'persona_id': 'marketing', 'results': [], 'subgraph': {'nodes': [], 'edges': []}}
+    with patch('api.routers.search._run_search', return_value=fake) as run:
+        empty = client.post('/api/search', json={'query': ''})
+        too_long = client.post('/api/search', json={'query': '가' * (QUERY_MAX_CHARS + 1)})
+        too_many = client.post('/api/search', json={'query': 'x', 'size': 51})
+        at_limit = client.post('/api/search', json={'query': '가' * QUERY_MAX_CHARS, 'size': 50})
+    assert empty.status_code == 422
+    assert too_long.status_code == 422
+    assert too_many.status_code == 422
+    assert at_limit.status_code == 200
+    assert run.call_count == 1

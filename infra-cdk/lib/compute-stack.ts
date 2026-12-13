@@ -154,7 +154,9 @@ export class ComputeStack extends cdk.Stack {
         NEPTUNE_ENDPOINT: props.neptuneEndpoint,
         OPENSEARCH_ENDPOINT: props.openSearchEndpoint,
         OPENSEARCH_INDEX: 'ontology-gcc-dev-kb-index',
-        BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-4-6',
+        // Sonnet 5.5 는 sampling 파라미터를 받지 않고 effort 로 깊이를 조절한다. @see ADR-0023
+        BEDROCK_CHAT_MODEL_ID: 'global.anthropic.claude-sonnet-5-5',
+        GCC_SONNET_EFFORT: 'low',
         BEDROCK_EMBED_MODEL_ID: 'global.cohere.embed-v4:0',
         BEDROCK_KB_ID: props.bedrockKbId,
         BEDROCK_GUARDRAIL_ID: props.bedrockGuardrailId,

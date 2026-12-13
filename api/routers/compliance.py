@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import List, Optional
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from api.services.neptune import open_cypher
 from api.services.guardrails import apply as guardrail_apply
 from api.services.insight_summary import summarize, summarize_stream
@@ -12,9 +12,13 @@ from api.services.sse import stream_phases
 router = APIRouter(prefix='/api/compliance', tags=['compliance'])
 
 
+# Mirrored in web/lib/input-limits.ts (tests/api/test_web_contract.py).
+ACTION_MAX_CHARS = 500
+
+
 class CheckRequest(BaseModel):
     target_cust_ids: List[str]
-    marketing_action: str
+    marketing_action: str = Field(..., max_length=ACTION_MAX_CHARS)
     persona_id: Optional[str] = 'strategy'
 
 

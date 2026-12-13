@@ -430,7 +430,11 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               },
               {
                 "Name": "BEDROCK_CHAT_MODEL_ID",
-                "Value": "global.anthropic.claude-sonnet-4-6",
+                "Value": "global.anthropic.claude-sonnet-5-5",
+              },
+              {
+                "Name": "GCC_SONNET_EFFORT",
+                "Value": "low",
               },
               {
                 "Name": "BEDROCK_EMBED_MODEL_ID",

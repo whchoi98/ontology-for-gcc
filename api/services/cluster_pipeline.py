@@ -8,11 +8,12 @@ import base64
 import io
 import json
 import logging
+import re
 from typing import List
 
 from api.services.neptune import open_cypher
 from api.services.code_interpreter import execute as ci_execute
-from api.services.bedrock import converse, ConverseRequest
+from api.services.bedrock import converse, ConverseRequest, text_of
 
 log = logging.getLogger("gcc.cluster")
 
@@ -193,6 +194,31 @@ def cluster_features(rows: List[dict]) -> dict:
     return _cluster_locally(rows)
 
 
+# "3. 수도권 VIP 충성" / "3) …". The label may not start with a digit, so a
+# centroid value the model echoes ("1.27, 0.4 …") is not read as cluster 1.
+_LABEL_LINE = re.compile(r'^\s*(\d+)\s*[.)]\s*(\D.*?)\s*$')
+LABEL_MAX_CHARS = 40
+
+
+def parse_cluster_labels(text: str, n: int = 6) -> List[str]:
+    """The ``N. 라벨`` lines of the model's answer as ``n`` labels, in cluster order.
+
+    A label is taken by its number, not by its line position, so a preamble,
+    a closing remark or markdown emphasis does not shift or replace a label.
+    A cluster the answer does not name is ``예비 N``. These labels are written
+    to the Cluster nodes when write-back is on.
+    """
+    found: dict = {}
+    for line in text.splitlines():
+        m = _LABEL_LINE.match(line.replace('*', '').replace('`', ''))
+        if not m:
+            continue
+        idx = int(m.group(1))
+        if 1 <= idx <= n and idx not in found:
+            found[idx] = m.group(2).strip()[:LABEL_MAX_CHARS]
+    return [found.get(i) or f'예비 {i}' for i in range(1, n + 1)]
+
+
 def llm_label_clusters(centroids: List[List[float]]) -> List[str]:
     """Ask Sonnet for 6 cluster labels (returns [] on failure).
 
@@ -214,18 +240,11 @@ def llm_label_clusters(centroids: List[List[float]]) -> List[str]:
             system='너는 GS Caltex 마케팅 전략가다.',
             messages=[{'role': 'user', 'content': [{'text': msg}]}],
         ))
-        text = out['output']['message']['content'][0]['text']
-    except Exception:
+        text = text_of(out)
+    except Exception as e:
+        log.warning("cluster labeling failed: %s: %s", type(e).__name__, e)
         return []
-    lines = [
-        line.split('.', 1)[-1].strip() if '.' in line else line.strip()
-        for line in text.split('\n')
-        if line.strip()
-    ]
-    # Pad to 6 even if Sonnet returns fewer.
-    while len(lines) < 6:
-        lines.append(f'예비 {len(lines) + 1}')
-    return lines[:6]
+    return parse_cluster_labels(text)
 
 
 def write_back_clusters(assignments: List[dict], labels: List[str]) -> None:

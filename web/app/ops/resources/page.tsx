@@ -1,139 +1,88 @@
 'use client';
 
-// AWS resources behind the demo: ECS, Neptune, OpenSearch Serverless,
-// CloudFront, S3, Cognito, Bedrock. One GET /api/ops/resources per load; the
-// API asks AWS on every call. A probe that failed comes back as null and is
-// shown as —. The Bedrock group is the API's configuration (model ids,
-// guardrail id), shown as data.
+// /ops/resources: the AWS resources the demo runs on. One GET
+// /api/ops/resources per load; the API reads each resource once and keeps the
+// answer for `cache_ttl_s`. Every group answers on its own: a group the API
+// could not read shows why (permission, setting, timeout) in place of its
+// figures, never a zero. The Bedrock group is the API's configuration, not a
+// read. No ARN, endpoint or account id is in the response.
 
-import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
-  Cloud, Cpu, Database, HardDrive, Lock, RefreshCw, Search, Server, type LucideIcon,
+  Cloud, Cpu, Database, HardDrive, KeyRound, Search, Server, type LucideIcon,
 } from 'lucide-react';
 
 import { KpiStrip } from '@/components/KpiStrip';
+import {
+  Lead, LoadingLine, REASON, ReasonNotice, StateBadge, Toolbar,
+  fmtLocal, isNum, num, useLoad,
+} from '@/components/OpsParts';
 import { PageHeader } from '@/components/PageHeader';
-import { apiGet } from '@/lib/api-client';
-import { useLatestRequest } from '@/lib/use-latest-request';
+import { opsResources, type InfraStatus, type ProbeError } from '@/lib/api-client';
 
-type Nullable<T> = T | null | undefined;
-
-type EcsService = {
-  name?: Nullable<string>;
-  desired?: Nullable<number>;
-  running?: Nullable<number>;
-  rollout_state?: Nullable<string>;
-  task_definition?: Nullable<string>;
-  updated_at?: Nullable<string>;
+// What each bucket is for. The API names a bucket by this role: the bucket
+// name carries the account id and stays in the API.
+const BUCKET_ROLE: Record<string, string> = {
+  'raw-docs': '원본 문서',
+  'uploads': '업로드',
+  'synthetic-data': '적재용 NDJSON과 기상청 응답',
 };
-
-type Bucket = {
-  role?: Nullable<string>;
-  name?: Nullable<string>;
-  size_gb?: Nullable<number>;
-  objects?: Nullable<number>;
-};
-
-// GET /api/ops/resources (api/routers/ops_resources.py).
-type Resources = {
-  compute?: { service?: Nullable<string>; kind?: Nullable<string>; cluster?: Nullable<string>; services?: Nullable<EcsService[]> };
-  database?: {
-    service?: Nullable<string>; kind?: Nullable<string>; status?: Nullable<string>;
-    engine?: Nullable<string>; engine_version?: Nullable<string>; endpoint?: Nullable<string>;
-    instance_class?: Nullable<string>; free_memory_gb?: Nullable<number>; iam_auth?: Nullable<boolean>;
-  };
-  search?: {
-    service?: Nullable<string>; kind?: Nullable<string>; status?: Nullable<string>;
-    collection?: Nullable<string>; collection_id?: Nullable<string>; collection_type?: Nullable<string>;
-    index?: Nullable<string>; doc_count?: Nullable<number>;
-  };
-  edge?: {
-    service?: Nullable<string>; kind?: Nullable<string>; status?: Nullable<string>;
-    domain_name?: Nullable<string>; aliases?: Nullable<string[]>; enabled?: Nullable<boolean>;
-    price_class?: Nullable<string>;
-  };
-  storage?: { service?: Nullable<string>; kind?: Nullable<string>; buckets?: Nullable<Bucket[]> };
-  auth?: {
-    service?: Nullable<string>; kind?: Nullable<string>;
-    pool_id?: Nullable<string>; pool_name?: Nullable<string>; user_count?: Nullable<number>;
-  };
-  ai?: {
-    service?: Nullable<string>; kind?: Nullable<string>;
-    chat_model?: Nullable<string>; chat_effort?: Nullable<string>;
-    embed_model?: Nullable<string>; guardrail_id?: Nullable<string>;
-  };
-};
-
-const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-const num = (v: unknown) => (isNum(v) ? v.toLocaleString('ko-KR') : '—');
-
-/** HH:MM:SS, local time. Written out so every browser shows the same form. */
-function clock(d: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-}
-
-// AWS status words, lower-cased with separators removed.
-const STATUS_OK = new Set(['available', 'active', 'completed', 'deployed']);
-const STATUS_CHANGING = new Set([
-  'inprogress', 'creating', 'modifying', 'updating', 'upgrading', 'backingup',
-  'maintenance', 'storageoptimization', 'starting', 'stopping', 'rebooting', 'deleting',
-]);
-
-/** The status as AWS words it. Colour only for states this page can name;
- *  an unfamiliar word stays neutral. */
-function Status({ value }: { value: Nullable<string> }) {
-  if (!value) return <Missing />;
-  const key = value.toLowerCase().replace(/[^a-z]/g, '');
-  const tone = STATUS_OK.has(key) ? 'badge badge-ok'
-    : key.includes('fail') || key === 'stopped' ? 'badge badge-bad'
-    : STATUS_CHANGING.has(key) ? 'badge badge-warn'
-    : 'badge';
-  return <span className={tone}>{value}</span>;
-}
 
 function Missing() {
   return <span className="text-ink-500">—</span>;
 }
 
-/** A name, an id or an endpoint as the API sent it. */
-function Mono({ value }: { value: Nullable<string> }) {
+/** A name or a setting as the API sent it. */
+function Mono({ value }: { value?: string | null }) {
   return value ? <span className="font-mono text-xs">{value}</span> : <Missing />;
 }
 
-function OnOff({ value }: { value: Nullable<boolean> }) {
+function OnOff({ value }: { value?: boolean | null }) {
   if (typeof value !== 'boolean') return <Missing />;
   return <>{value ? '켜짐' : '꺼짐'}</>;
 }
 
+/** A figure with a reason of its own: the group answered, this read did not. */
+function Figure({ value, unit, reason }: { value?: number | null; unit: string; reason?: ProbeError | null }) {
+  if (isNum(value)) return <span className="font-mono text-xs">{num(value)}{unit}</span>;
+  if (reason) return <span className="text-xs text-warn">{REASON[reason].short}</span>;
+  return <Missing />;
+}
+
+/** A setting that is either there or not. */
+function Configured({ on, yes = '설정됨', no = REASON.not_configured.short }: { on: boolean; yes?: string; no?: string }) {
+  return on ? <>{yes}</> : <span className="text-ink-400">{no}</span>;
+}
+
+function GroupHead({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note?: string | null }) {
+  return (
+    <div className="flex h-12 items-center gap-2 border-b border-ink-700 px-4">
+      <Icon className="h-4 w-4 shrink-0 text-ink-400" strokeWidth={1.5} />
+      <h2 className="min-w-0 truncate text-sm font-medium text-ink-100">{title}</h2>
+      {note && <span className="ml-auto min-w-0 truncate font-mono text-2xs text-ink-500">{note}</span>}
+    </div>
+  );
+}
+
+/** One resource as a card. A group that was not read shows the reason alone. */
 function Group({
-  icon: Icon, service, kind, children,
+  icon, title, note, reason, children,
 }: {
   icon: LucideIcon;
-  service: string;
-  kind: Nullable<string>;
+  title: string;
+  note?: string | null;
+  reason?: ProbeError | null;
   children: React.ReactNode;
 }) {
   return (
     <section className="card overflow-hidden">
-      <div className="flex h-12 items-center gap-2 border-b border-ink-700 px-4">
-        <Icon className="h-4 w-4 shrink-0 text-ink-400" strokeWidth={1.5} />
-        <h2 className="min-w-0 truncate text-sm font-medium text-ink-100">{service}</h2>
-        {kind && <span className="tag ml-auto">{kind}</span>}
-      </div>
-      {children}
+      <GroupHead icon={icon} title={title} note={note} />
+      {reason ? (
+        <div className="p-4"><ReasonNotice reason={reason} /></div>
+      ) : (
+        <dl className="divide-y divide-ink-800 px-4 py-1">{children}</dl>
+      )}
     </section>
-  );
-}
-
-/** Heading of a group shown as a table (one row per service or bucket). */
-function TableHead({ icon: Icon, service, note }: { icon: LucideIcon; service: string; note?: Nullable<string> }) {
-  return (
-    <div className="mb-2 flex items-center gap-2">
-      <Icon className="h-4 w-4 shrink-0 text-ink-400" strokeWidth={1.5} />
-      <h2 className="text-sm font-medium text-ink-100">{service}</h2>
-      {note && <span className="tag">{note}</span>}
-    </div>
   );
 }
 
@@ -141,81 +90,60 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   return (
     <div className="flex items-start gap-3 py-2">
       <dt className="w-28 shrink-0 text-xs leading-5 text-ink-500">{label}</dt>
-      <dd className="min-w-0 flex-1 break-all text-sm leading-5 text-ink-100">{children}</dd>
+      <dd className="min-w-0 flex-1 break-words text-sm leading-5 text-ink-100">{children}</dd>
     </div>
   );
 }
 
+/** Running and desired tasks of every service, only when each one answered. */
+function taskTotals(status: InfraStatus): string {
+  const { services, error } = status.compute;
+  if (error) return REASON[error].short;
+  if (services.length === 0 || !services.every((s) => isNum(s.running) && isNum(s.desired))) return '—';
+  const running = services.reduce((sum, s) => sum + (s.running ?? 0), 0);
+  const desired = services.reduce((sum, s) => sum + (s.desired ?? 0), 0);
+  return `${num(running)} / ${num(desired)}`;
+}
+
+function docCount(status: InfraStatus): string {
+  const { doc_count, doc_count_error, error } = status.search;
+  if (isNum(doc_count)) return `${num(doc_count)}건`;
+  const reason = error ?? doc_count_error;
+  return reason ? REASON[reason].short : '—';
+}
+
 export default function ResourcesPage() {
-  const begin = useLatestRequest();
-  const [data, setData] = useState<Resources | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadedAt, setLoadedAt] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    const isLatest = begin();
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await apiGet<Resources>('/ops/resources');
-      if (!isLatest()) return;
-      setData(res ?? {});
-      setLoadedAt(clock(new Date()));
-    } catch (e) {
-      if (!isLatest()) return;
-      // api-client puts the HTTP status in the message it throws.
-      const status = e instanceof Error ? /\((\d{3})\)/.exec(e.message)?.[1] : undefined;
-      setError(`자원 상태를 불러오지 못했습니다${status ? ` (HTTP ${status})` : ''}`);
-    } finally {
-      if (isLatest()) setLoading(false);
-    }
-  }, [begin]);
-
-  useEffect(() => { void load(); }, [load]);
-
-  const services = Array.isArray(data?.compute?.services) ? data?.compute?.services ?? [] : [];
-  const buckets = Array.isArray(data?.storage?.buckets) ? data?.storage?.buckets ?? [] : [];
-  const running = services.reduce((sum, s) => sum + (isNum(s.running) ? s.running : 0), 0);
-  const desired = services.reduce((sum, s) => sum + (isNum(s.desired) ? s.desired : 0), 0);
-  const aliases = Array.isArray(data?.edge?.aliases) ? data?.edge?.aliases ?? [] : [];
+  const { data, error, loading, loadedAt, reload } = useLoad(opsResources, '자원 상태를');
 
   return (
     <div className="flex min-h-full flex-col">
       <PageHeader
         title="인프라 자원 상태"
-        meta="ECS, Neptune, OpenSearch Serverless, CloudFront, S3, Cognito, Bedrock"
+        meta="ECS, Neptune, OpenSearch Serverless, CloudFront, Cognito, S3, Bedrock 설정"
       />
 
       <div className="mx-auto w-full max-w-7xl flex-1 px-6 pt-6 pb-20">
-        <p className="max-w-3xl text-sm leading-6 text-ink-400">
-          이 데모가 쓰는 AWS 자원의 상태를 API가 조회해 온 값입니다. 조회하지 못한 항목은 —로 표시합니다.
-          Bedrock 항목은 API에 설정된 값입니다.
-        </p>
+        <Lead>
+          이 데모가 쓰는 AWS 자원의 상태를 API가 자원마다 한 번씩 조회한 값입니다. 조회하지 못한 묶음은
+          숫자 대신 사유(권한 없음, 설정 없음, 응답 없음)를 표시합니다. Bedrock 항목은 API에 설정된 값입니다.
+          구성과 요청의 흐름은{' '}
+          <Link href="/ops/architecture" className="text-accent-300 transition-colors hover:text-accent-200">
+            아키텍처와 동작 방식
+          </Link>
+          에서 봅니다.
+        </Lead>
 
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()} disabled={loading}>
-            <RefreshCw strokeWidth={1.5} />
-            새로고침
-          </button>
-          {/* A reload keeps the last result on screen, so it says it is running here. */}
-          {loading && loadedAt ? (
-            <span className="ml-auto flex items-center gap-2 text-xs text-ink-400" role="status">
-              <span className="live-dot" />
-              다시 조회하는 중
+        <Toolbar loading={loading} loadedAt={loadedAt} onReload={() => void reload()}>
+          {data && (
+            <span className="text-xs text-ink-500">
+              AWS 조회 시각 <span className="font-mono text-2xs">{fmtLocal(data.checked_at)}</span>, 같은 결과를{' '}
+              {num(data.cache_ttl_s)}초 동안 돌려줍니다
             </span>
-          ) : (
-            loadedAt && <span className="ml-auto font-mono text-2xs text-ink-500">조회 {loadedAt}</span>
           )}
-        </div>
+        </Toolbar>
 
         {error && <p className="notice notice-bad mt-4" role="alert">{error}</p>}
-        {!data && loading && (
-          <p className="mt-4 flex items-center gap-2 text-xs text-ink-400" role="status">
-            <span className="live-dot" />
-            AWS에 자원 상태를 조회하는 중
-          </p>
-        )}
+        {!data && loading && <LoadingLine text="AWS에 자원 상태를 조회하는 중" />}
 
         {data && (
           <>
@@ -224,55 +152,63 @@ export default function ResourcesPage() {
                 kpis={[
                   {
                     label: '실행 중인 ECS 태스크',
-                    value: services.length > 0 ? `${num(running)} / ${num(desired)}` : '—',
-                    delta: services.length > 0 ? `서비스 ${num(services.length)}개의 실행 수와 목표 수` : undefined,
+                    value: taskTotals(data),
+                    delta: data.compute.error ? undefined : `서비스 ${num(data.compute.services.length)}개의 실행 수와 목표 수`,
                   },
                   {
-                    label: 'Neptune 여유 메모리',
-                    value: isNum(data.database?.free_memory_gb) ? `${num(data.database?.free_memory_gb)} GB` : '—',
-                    delta: data.database?.instance_class ?? undefined,
+                    label: 'Neptune 상태',
+                    value: data.graph.error ? REASON[data.graph.error].short : data.graph.status ?? '—',
+                    delta: data.graph.instance_class ?? undefined,
                   },
                   {
-                    label: '검색 색인 문서',
-                    value: isNum(data.search?.doc_count) ? `${num(data.search?.doc_count)}건` : '—',
-                    delta: data.search?.index ?? undefined,
+                    label: '검색 인덱스 문서',
+                    value: docCount(data),
+                    delta: data.search.index ?? undefined,
                   },
                   {
-                    label: 'Cognito 사용자',
-                    value: isNum(data.auth?.user_count) ? `${num(data.auth?.user_count)}명` : '—',
-                    delta: data.auth?.pool_name ?? undefined,
+                    label: '인증 방식',
+                    value: data.auth.mode === 'demo_public' ? '공개 데모 모드' : 'Cognito',
+                    delta: data.auth.mode === 'demo_public' ? 'API가 토큰을 확인하지 않음' : data.auth.pool_name ?? undefined,
                   },
                 ]}
               />
             </div>
 
             {/* Compute: one row per ECS service. */}
-            <section className="mt-6">
-              <TableHead icon={Server} service={data.compute?.service ?? 'ECS'} note={data.compute?.cluster} />
-              {services.length === 0 ? (
-                <p className="notice">ECS 서비스 상태를 조회하지 못했습니다</p>
+            <section className="card mt-6 overflow-hidden">
+              <GroupHead icon={Server} title="ECS Fargate" note={data.compute.cluster} />
+              {data.compute.error ? (
+                <div className="p-4"><ReasonNotice reason={data.compute.error} /></div>
+              ) : data.compute.services.length === 0 ? (
+                <p className="p-4 text-sm text-ink-400">API가 돌려준 서비스가 없습니다</p>
               ) : (
-                <div className="card overflow-x-auto">
+                <div className="overflow-x-auto">
                   <table className="table-plain">
                     <thead>
                       <tr>
                         <th>서비스</th>
-                        <th className="text-right">실행 태스크</th>
-                        <th className="text-right">목표 태스크</th>
+                        <th>상태</th>
+                        <th className="text-right">실행</th>
+                        <th className="text-right">목표</th>
+                        <th className="text-right">대기</th>
                         <th>배포 상태</th>
-                        <th className="text-right">태스크 정의 리비전</th>
+                        <th>태스크 정의</th>
                         <th>마지막 배포</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {services.map((s, i) => (
-                        <tr key={s.name ?? i}>
+                      {data.compute.services.map((s) => (
+                        <tr key={s.name}>
                           <td><Mono value={s.name} /></td>
+                          <td><StateBadge state={s.status} steady={['ACTIVE']} /></td>
                           <td className="text-right font-mono text-xs">{num(s.running)}</td>
                           <td className="text-right font-mono text-xs">{num(s.desired)}</td>
-                          <td><Status value={s.rollout_state} /></td>
-                          <td className="text-right font-mono text-xs">{s.task_definition || '—'}</td>
-                          <td className="whitespace-nowrap font-mono text-xs text-ink-400">{s.updated_at || '—'}</td>
+                          <td className="text-right font-mono text-xs">{num(s.pending)}</td>
+                          <td><StateBadge state={s.rollout_state} steady={['COMPLETED']} /></td>
+                          <td><Mono value={s.task_definition} /></td>
+                          <td className="whitespace-nowrap font-mono text-xs text-ink-400">
+                            {s.deployed_at ? fmtLocal(s.deployed_at) : '—'}
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -281,111 +217,126 @@ export default function ResourcesPage() {
               )}
             </section>
 
-            <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <Group icon={Database} service={data.database?.service ?? 'Neptune'} kind={data.database?.kind}>
-                <dl className="px-4 py-2">
-                  <Field label="상태"><Status value={data.database?.status} /></Field>
-                  <Field label="엔진">
-                    <Mono value={[data.database?.engine, data.database?.engine_version].filter(Boolean).join(' ')} />
-                  </Field>
-                  <Field label="인스턴스"><Mono value={data.database?.instance_class} /></Field>
-                  <Field label="여유 메모리">
-                    {isNum(data.database?.free_memory_gb) ? `${num(data.database?.free_memory_gb)} GB` : <Missing />}
-                  </Field>
-                  <Field label="IAM 인증"><OnOff value={data.database?.iam_auth} /></Field>
-                  <Field label="엔드포인트"><Mono value={data.database?.endpoint} /></Field>
-                </dl>
-              </Group>
-
-              <Group icon={Search} service={data.search?.service ?? 'OpenSearch Serverless'} kind={data.search?.kind}>
-                <dl className="px-4 py-2">
-                  <Field label="상태"><Status value={data.search?.status} /></Field>
-                  <Field label="컬렉션"><Mono value={data.search?.collection} /></Field>
-                  <Field label="컬렉션 ID">
-                    <Mono value={data.search?.collection_id} />
-                  </Field>
-                  <Field label="유형">
-                    {data.search?.collection_type ? <span className="tag">{data.search.collection_type}</span> : <Missing />}
-                  </Field>
-                  <Field label="인덱스"><Mono value={data.search?.index} /></Field>
-                  <Field label="문서 수">
-                    {isNum(data.search?.doc_count) ? `${num(data.search?.doc_count)}건` : <Missing />}
-                  </Field>
-                </dl>
-              </Group>
-
-              <Group icon={Cloud} service={data.edge?.service ?? 'CloudFront'} kind={data.edge?.kind}>
-                <dl className="px-4 py-2">
-                  <Field label="상태"><Status value={data.edge?.status} /></Field>
-                  <Field label="배포 도메인"><Mono value={data.edge?.domain_name} /></Field>
-                  <Field label="연결된 도메인">
-                    {aliases.length > 0 ? (
-                      <span className="flex flex-col gap-1">
-                        {aliases.map((a) => <Mono key={a} value={a} />)}
-                      </span>
-                    ) : <Missing />}
-                  </Field>
-                  <Field label="사용 여부"><OnOff value={data.edge?.enabled} /></Field>
-                  <Field label="가격 등급"><Mono value={data.edge?.price_class} /></Field>
-                </dl>
-              </Group>
-
-              <Group icon={Lock} service={data.auth?.service ?? 'Cognito'} kind={data.auth?.kind}>
-                <dl className="px-4 py-2">
-                  <Field label="사용자 풀"><Mono value={data.auth?.pool_name} /></Field>
-                  <Field label="풀 ID">
-                    <Mono value={data.auth?.pool_id} />
-                  </Field>
-                  <Field label="사용자 수">
-                    {isNum(data.auth?.user_count) ? `${num(data.auth?.user_count)}명` : <Missing />}
-                  </Field>
-                </dl>
-              </Group>
-
-              <Group icon={Cpu} service={data.ai?.service ?? 'Bedrock'} kind={data.ai?.kind}>
-                <dl className="px-4 py-2">
-                  <Field label="챗 모델 ID"><Mono value={data.ai?.chat_model} /></Field>
-                  {data.ai?.chat_effort != null && (
-                    <Field label="추론 강도"><Mono value={data.ai.chat_effort} /></Field>
+            <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              <Group icon={Database} title="Neptune" note={data.graph.identifier} reason={data.graph.error}>
+                <Field label="상태"><StateBadge state={data.graph.status} steady={['available']} /></Field>
+                <Field label="엔진">
+                  <Mono value={[data.graph.engine, data.graph.engine_version].filter(Boolean).join(' ')} />
+                </Field>
+                <Field label="IAM 인증"><OnOff value={data.graph.iam_auth} /></Field>
+                <Field label="저장소 암호화"><OnOff value={data.graph.encrypted} /></Field>
+                <Field label="인스턴스">
+                  {data.graph.instance_error ? (
+                    <span className="text-xs text-warn">{REASON[data.graph.instance_error].short}</span>
+                  ) : (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <Mono value={data.graph.instance_class} />
+                      <StateBadge state={data.graph.instance_status} steady={['available']} />
+                    </span>
                   )}
-                  <Field label="임베딩 모델 ID"><Mono value={data.ai?.embed_model} /></Field>
-                  <Field label="가드레일 ID">
-                    <Mono value={data.ai?.guardrail_id} />
-                  </Field>
-                </dl>
+                </Field>
+                <Field label="여유 메모리">
+                  <Figure value={data.graph.free_memory_gb} unit=" GB" reason={data.graph.metrics_error} />
+                </Field>
+                <Field label="CPU 사용률">
+                  <Figure value={data.graph.cpu_pct} unit="%" reason={data.graph.metrics_error} />
+                </Field>
               </Group>
-            </div>
 
-            {/* Storage: one row per bucket. */}
-            <section className="mt-6">
-              <TableHead icon={HardDrive} service={data.storage?.service ?? 'S3'} />
-              {buckets.length === 0 ? (
-                <p className="notice">S3 버킷 상태를 조회하지 못했습니다</p>
-              ) : (
-                <div className="card overflow-x-auto">
+              <Group icon={Search} title="OpenSearch Serverless" note={data.search.collection} reason={data.search.error}>
+                <Field label="상태"><StateBadge state={data.search.status} steady={['ACTIVE']} /></Field>
+                <Field label="유형">{data.search.type ? <span className="tag">{data.search.type}</span> : <Missing />}</Field>
+                <Field label="대기 복제본"><Mono value={data.search.standby_replicas} /></Field>
+                <Field label="인덱스"><Mono value={data.search.index} /></Field>
+                <Field label="문서 수">
+                  <Figure value={data.search.doc_count} unit="건" reason={data.search.doc_count_error} />
+                </Field>
+              </Group>
+
+              <Group icon={Cloud} title="CloudFront" reason={data.edge.error}>
+                <Field label="상태"><StateBadge state={data.edge.status} steady={['Deployed']} /></Field>
+                <Field label="사용 여부"><OnOff value={data.edge.enabled} /></Field>
+                <Field label="연결된 도메인">
+                  {data.edge.aliases.length > 0 ? (
+                    <span className="flex flex-col gap-1">
+                      {data.edge.aliases.map((a) => <Mono key={a} value={a} />)}
+                    </span>
+                  ) : <Missing />}
+                </Field>
+                <Field label="가격 등급"><Mono value={data.edge.price_class} /></Field>
+                <Field label="HTTP 버전"><Mono value={data.edge.http_version} /></Field>
+              </Group>
+
+              {/* The mode is the API's own setting and is shown even when the pool was not read. */}
+              <section className="card overflow-hidden">
+                <GroupHead icon={KeyRound} title="인증" note={data.auth.pool_name} />
+                <dl className="divide-y divide-ink-800 px-4 py-1">
+                  <Field label="인증 방식">
+                    {data.auth.mode === 'demo_public' ? '공개 데모 모드, API가 토큰을 확인하지 않음' : 'Cognito ID 토큰 검증'}
+                  </Field>
+                  <Field label="사용자 풀">
+                    {/* Without a pool the demo mode is as configured, not a fault. */}
+                    {data.auth.error ? (
+                      <span className={data.auth.mode === 'demo_public' && data.auth.error === 'not_configured' ? 'text-xs text-ink-400' : 'text-xs text-warn'}>
+                        {REASON[data.auth.error].short}
+                      </span>
+                    ) : <Mono value={data.auth.pool_name} />}
+                  </Field>
+                  {!data.auth.error && (
+                    <>
+                      <Field label="사용자 수"><Figure value={data.auth.estimated_users} unit="명" /></Field>
+                      <Field label="MFA"><Mono value={data.auth.mfa} /></Field>
+                    </>
+                  )}
+                </dl>
+              </section>
+
+              <Group icon={Cpu} title="Bedrock 설정" note="API에 설정된 값">
+                <Field label="채팅 모델"><Mono value={data.ai.chat_model} /></Field>
+                <Field label="effort"><Mono value={data.ai.chat_effort} /></Field>
+                <Field label="임베딩 모델"><Mono value={data.ai.embed_model} /></Field>
+                <Field label="재순위 모델">
+                  <Configured on={data.ai.rerank} no="설정 없음, 검색은 RRF 순위 그대로" />
+                </Field>
+                <Field label="Guardrails">
+                  <Configured on={data.ai.guardrail} yes={`버전 ${data.ai.guardrail_version ?? '—'}`} />
+                </Field>
+                <Field label="Knowledge Base"><Configured on={data.ai.knowledge_base} /></Field>
+                <Field label="AgentCore Memory"><Configured on={data.ai.memory} /></Field>
+                <Field label="차트와 군집 계산">
+                  {data.ai.compute === 'sandbox' ? 'AgentCore Code Interpreter' : 'API 컨테이너'}
+                </Field>
+              </Group>
+
+              <section className="card overflow-hidden">
+                <GroupHead icon={HardDrive} title="S3" />
+                {data.storage.error ? (
+                  <div className="p-4"><ReasonNotice reason={data.storage.error} /></div>
+                ) : (
                   <table className="table-plain">
                     <thead>
                       <tr>
                         <th>용도</th>
-                        <th>버킷</th>
                         <th className="text-right">크기 (GB)</th>
                         <th className="text-right">객체 수</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {buckets.map((b, i) => (
-                        <tr key={b.name ?? i}>
-                          <td>{b.role ? <span className="tag">{b.role}</span> : <Missing />}</td>
-                          <td><Mono value={b.name} /></td>
+                      {data.storage.buckets.map((b) => (
+                        <tr key={b.role}>
+                          <td>
+                            <div>{BUCKET_ROLE[b.role] ?? b.role}</div>
+                            <div className="font-mono text-2xs text-ink-500">{b.role}</div>
+                          </td>
                           <td className="text-right font-mono text-xs">{num(b.size_gb)}</td>
                           <td className="text-right font-mono text-xs">{num(b.objects)}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                </div>
-              )}
-            </section>
+                )}
+              </section>
+            </div>
           </>
         )}
       </div>

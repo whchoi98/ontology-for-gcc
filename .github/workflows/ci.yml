@@ -26,7 +26,8 @@ jobs:
       - name: compileall (api/, data/, ontology/, scripts/)
         run: python -m compileall -q api data ontology scripts
 
-  # 2) TypeScript type-check — web/ (Next.js) and infra-cdk/ (CDK).
+  # 2) TypeScript type-check — web/ (Next.js) and infra-cdk/ (CDK), plus the
+  #    web unit tests (vitest).
   #    Mirrors `.claude/commands/test-all.md` step 1 + ARM64 platform pin
   #    note in `infra-cdk/CLAUDE.md`.
   tsc-check:
@@ -36,6 +37,13 @@ jobs:
       fail-fast: false
       matrix:
         workspace: [web, infra-cdk]
+        include:
+          # web/Dockerfile installs the same way: eslint 9 next to
+          # eslint-config-next 14 is a peer conflict a plain `npm ci` refuses.
+          - workspace: web
+            install: npm ci --legacy-peer-deps
+          - workspace: infra-cdk
+            install: npm ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -45,10 +53,16 @@ jobs:
           cache-dependency-path: ${{ matrix.workspace }}/package-lock.json
       - name: npm ci
         working-directory: ${{ matrix.workspace }}
-        run: npm ci
+        run: ${{ matrix.install }}
       - name: tsc --noEmit
         working-directory: ${{ matrix.workspace }}
         run: npx tsc --noEmit
+      # web/__tests__: the architecture map as data (geometry, flows, copy) and
+      # the /ops/architecture view.
+      - name: vitest (web)
+        if: matrix.workspace == 'web'
+        working-directory: web
+        run: npx vitest run
 
   # 3) CDK synth — verifies infrastructure code compiles + synthesizes.
   #    Uses dummy account/region so no AWS credentials needed.

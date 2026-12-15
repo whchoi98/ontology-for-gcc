@@ -237,3 +237,157 @@ export const opsMemory    = () => getJson<MemorySnapshot>('/ops/live/memory');
 export const opsEval      = () => getJson<EvalResponse>('/ops/live/eval');
 export const opsTrace     = (limit?: number) =>
   getJson<TraceResponse>(limit ? `/ops/live/trace?limit=${limit}` : '/ops/live/trace');
+
+// ── Ops reads of AWS — GET /api/ops/resources, GET /api/ops/stores ──────
+// Mirrors of api/services/infra_status.py and api/services/store_contents.py.
+// A group the API could not read carries `error` and no figures: the pages
+// show the reason, never a zero (lib/probe-reason.ts).
+
+/** Why a read has no answer. */
+export type ProbeError = 'access_denied' | 'not_configured' | 'not_found' | 'unreachable' | 'error';
+
+export interface EcsServiceStatus {
+  name: string;
+  status?: string | null;
+  desired?: number | null;
+  running?: number | null;
+  pending?: number | null;
+  /** Of the deployment the service is moving to. */
+  rollout_state?: string | null;
+  /** `family:revision`. */
+  task_definition?: string | null;
+  /** ISO 8601, UTC. */
+  deployed_at?: string | null;
+}
+
+export interface ComputeStatus { cluster?: string | null; services: EcsServiceStatus[]; error?: ProbeError | null; }
+
+export interface GraphStatus {
+  identifier?: string | null;
+  engine?: string | null;
+  engine_version?: string | null;
+  status?: string | null;
+  iam_auth?: boolean | null;
+  encrypted?: boolean | null;
+  instance_class?: string | null;
+  instance_status?: string | null;
+  instance_error?: ProbeError | null;
+  free_memory_gb?: number | null;
+  cpu_pct?: number | null;
+  metrics_error?: ProbeError | null;
+  error?: ProbeError | null;
+}
+
+export interface SearchStatus {
+  collection?: string | null;
+  status?: string | null;
+  type?: string | null;
+  standby_replicas?: string | null;
+  index?: string | null;
+  doc_count?: number | null;
+  doc_count_error?: ProbeError | null;
+  error?: ProbeError | null;
+}
+
+export interface EdgeStatus {
+  status?: string | null;
+  enabled?: boolean | null;
+  aliases: string[];
+  price_class?: string | null;
+  http_version?: string | null;
+  error?: ProbeError | null;
+}
+
+export interface AuthStatus {
+  /** How the API treats a request: a setting, not a read. */
+  mode: 'demo_public' | 'cognito';
+  pool_name?: string | null;
+  estimated_users?: number | null;
+  mfa?: string | null;
+  error?: ProbeError | null;
+}
+
+export interface BucketStatus { role: string; size_gb?: number | null; objects?: number | null; }
+export interface StorageStatus { buckets: BucketStatus[]; error?: ProbeError | null; }
+
+/** What the API is configured to call. Nothing here was asked of Bedrock. */
+export interface AiStatus {
+  chat_model: string;
+  chat_effort: string;
+  embed_model: string;
+  rerank: boolean;
+  guardrail: boolean;
+  guardrail_version?: string | null;
+  knowledge_base: boolean;
+  memory: boolean;
+  /** Where charts and clustering are computed. */
+  compute: 'sandbox' | 'local';
+}
+
+export interface InfraStatus {
+  /** ISO 8601, UTC: when the reads ran, not when this copy was served. */
+  checked_at: string;
+  cache_ttl_s: number;
+  compute: ComputeStatus;
+  graph: GraphStatus;
+  search: SearchStatus;
+  edge: EdgeStatus;
+  auth: AuthStatus;
+  storage: StorageStatus;
+  ai: AiStatus;
+}
+
+export interface ClassCount {
+  /** The label nodes are loaded under (`Survey`, not `SurveyResponse`). */
+  label: string;
+  slug: string;
+  count?: number | null;
+  sample_id?: string | null;
+  error?: ProbeError | null;
+}
+
+export interface RelationshipCount { rel: string; sources: string[]; targets: string[]; count?: number | null; }
+
+export interface GraphContents {
+  /** Totals only when every row answered. */
+  nodes?: number | null;
+  edges?: number | null;
+  classes: ClassCount[];
+  relationships: RelationshipCount[];
+  relationships_error?: ProbeError | null;
+  error?: ProbeError | null;
+}
+
+export interface LabelCount { label: string; count: number; }
+
+export interface VectorField {
+  field: string;
+  dimension?: number | null;
+  method?: string | null;
+  space_type?: string | null;
+  engine?: string | null;
+}
+
+export interface SearchSample { id?: string | null; class_name?: string | null; text?: string | null; }
+
+export interface SearchContents {
+  index?: string | null;
+  documents?: number | null;
+  classes: LabelCount[];
+  classes_error?: ProbeError | null;
+  vector?: VectorField | null;
+  vector_error?: ProbeError | null;
+  samples: SearchSample[];
+  samples_error?: ProbeError | null;
+  error?: ProbeError | null;
+}
+
+export interface StoreContents {
+  checked_at: string;
+  cache_ttl_s: number;
+  graph: GraphContents;
+  search: SearchContents;
+}
+
+export const opsResources = () => getJson<InfraStatus>('/ops/resources');
+export const opsStores    = () => getJson<StoreContents>('/ops/stores');

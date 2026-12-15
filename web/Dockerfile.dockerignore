@@ -8,3 +8,6 @@ web/node_modules
 web/.next
 web/tsconfig.tsbuildinfo
 web/*.md
+# Unit tests run in CI (vitest), not in the image build.
+web/__tests__
+web/vitest.config.mts

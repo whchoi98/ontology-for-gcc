@@ -3,22 +3,22 @@
 // Ops console, one area per route: /ops/ingest, /ops/guardrail, /ops/memory,
 // /ops/eval, /ops/trace. Each view reads its live endpoint,
 // GET /api/ops/live/<area>, through lib/api-client and shows only what that
-// endpoint returns. The hard-coded demo endpoint GET /api/ops/<area> is not
-// read here.
+// endpoint returns. The load hook, the toolbar and the number helpers are
+// shared with the other ops pages (components/OpsParts.tsx).
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 
 import { DomainGlyph } from '@/components/DomainGlyph';
 import { KpiStrip } from '@/components/KpiStrip';
+import { Lead, LoadingLine, Toolbar, clock, isNum, num, useLoad } from '@/components/OpsParts';
 import { PageHeader } from '@/components/PageHeader';
 import {
   opsEval, opsGuardrail, opsIngest, opsMemory, opsTrace,
   type EvalScenarioRow, type GuardrailEvent, type TraceEvent,
 } from '@/lib/api-client';
 import { CLASSES, classMeta, domainById } from '@/lib/ontology-meta';
-import { useLatestRequest } from '@/lib/use-latest-request';
 
 // Titles match the sidebar. `meta` is the quiet line after the title.
 const AREAS = {
@@ -639,101 +639,13 @@ function JsonBlock({ label, value }: { label: string; value: unknown }) {
 
 // ── Shared ──────────────────────────────────────────────────────────────
 
-/** One GET with a manual reload. A slower, older response never overwrites a
- *  newer one, and nothing is set after unmount (useLatestRequest). */
-function useLoad<T>(fetcher: () => Promise<T>, what: string) {
-  const begin = useLatestRequest();
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadedAt, setLoadedAt] = useState('');
-
-  const reload = useCallback(async () => {
-    const isLatest = begin();
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetcher();
-      if (!isLatest()) return;
-      setData(res);
-      setLoadedAt(clock(new Date()));
-    } catch (e) {
-      if (!isLatest()) return;
-      setError(failText(what, e));
-    } finally {
-      if (isLatest()) setLoading(false);
-    }
-  }, [begin, fetcher, what]);
-
-  useEffect(() => { void reload(); }, [reload]);
-
-  return { data, error, loading, loadedAt, reload };
-}
-
-/** One sentence for a failed request. api-client puts the HTTP status in the
- *  message it throws; a network failure carries none. */
-function failText(what: string, e: unknown): string {
-  const status = e instanceof Error ? /\((\d{3})\)/.exec(e.message)?.[1] : undefined;
-  return `${what} 불러오지 못했습니다${status ? ` (HTTP ${status})` : ''}`;
-}
-
-function Lead({ children }: { children: React.ReactNode }) {
-  return <p className="max-w-3xl text-sm leading-6 text-ink-400">{children}</p>;
-}
-
-function LoadingLine({ text }: { text: string }) {
-  return (
-    <p className="mt-4 flex items-center gap-2 text-xs text-ink-400" role="status">
-      <span className="live-dot" />
-      {text}
-    </p>
-  );
-}
-
-function Toolbar({
-  loading, loadedAt, onReload, children,
-}: {
-  loading: boolean;
-  loadedAt: string;
-  onReload: () => void;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="mt-6 flex flex-wrap items-center gap-3">
-      <button type="button" className="btn btn-secondary btn-sm" onClick={onReload} disabled={loading}>
-        <RefreshCw strokeWidth={1.5} />
-        새로고침
-      </button>
-      {children}
-      {/* A reload keeps the last result on screen, so it says it is running here. */}
-      {loading && loadedAt ? (
-        <span className="ml-auto flex items-center gap-2 text-xs text-ink-400" role="status">
-          <span className="live-dot" />
-          다시 불러오는 중
-        </span>
-      ) : (
-        loadedAt && <span className="ml-auto font-mono text-2xs text-ink-500">조회 {loadedAt}</span>
-      )}
-    </div>
-  );
-}
-
 /** The array the API sent, or an empty one when the field is missing. */
 function asArray<T>(v: readonly T[] | null | undefined): T[] {
   return Array.isArray(v) ? [...v] : [];
 }
 
-function isNum(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
-}
-
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
-}
-
-/** A number for display; — when the API sent none. */
-function num(v: unknown): string {
-  return isNum(v) ? v.toLocaleString('ko-KR') : '—';
 }
 
 /** A percentage with at most one decimal. */
@@ -744,12 +656,6 @@ function pct(v: number): string {
 /** A node count, or null: the API sends -1 for a class Neptune did not answer for. */
 function countOrNull(v: unknown): number | null {
   return isNum(v) && v >= 0 ? v : null;
-}
-
-/** HH:MM:SS, local time. Written out so every browser shows the same form. */
-function clock(d: Date): string {
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
 function oneLine(v: unknown): string {

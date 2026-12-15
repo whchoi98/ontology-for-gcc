@@ -3,8 +3,8 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity, Brain, Code2, Database, GitBranch, Home, ListTree, Network,
-  ShieldCheck, type LucideIcon,
+  Activity, Brain, Code2, Database, GitBranch, HardDrive, Home, ListTree, Network,
+  ShieldCheck, Workflow, type LucideIcon,
 } from 'lucide-react';
 
 import { CLASSES } from '@/lib/ontology-meta';
@@ -52,7 +52,9 @@ const SECTIONS: Section[] = [
   {
     title: '파이프라인',
     items: [
+      { href: '/ops/architecture', icon: Workflow,  label: '아키텍처와 동작 방식' },
       { href: '/ops/resources', icon: Network,     label: '인프라 자원 상태' },
+      { href: '/ops/stores',    icon: HardDrive,   label: '데이터 저장소' },
       { href: '/ops/ingest',    icon: Database,    label: '데이터 적재' },
       { href: '/ops/guardrail', icon: ShieldCheck, label: '가드레일' },
       { href: '/ops/memory',    icon: Brain,       label: '메모리 히스토리' },

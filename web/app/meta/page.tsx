@@ -1,14 +1,17 @@
 'use client';
 
-// Ontology meta, three tabs on one page:
-//   스키마     the classes and their relationships as a graph, the class
-//              register by domain, and the fields of the class in view
-//   표준 코드  the Opinet code tables the loaders map raw values through
-//   검증       node counts in Neptune against the range each class should hold
+// Ontology meta, five tabs on one page:
+//   스키마         the classes and their relationships as a graph, the class
+//                  register by domain, and the fields of the class in view
+//   클래스와 속성  every class with its property table
+//   관계           every relationship type with the class pairs it joins
+//   표준 코드      the Opinet code tables the loaders map raw values through
+//   검증           node counts in Neptune against the range each class should hold
 //
-// Names, descriptions, domains and relationships come from
-// lib/ontology-meta.ts; fields, code tables and counts are what
-// /api/ontology/{schema,standards,validation} return.
+// Names, descriptions, domains and relationships of the 스키마 tab come from
+// lib/ontology-meta.ts, so it renders without the API. Fields, code tables
+// and counts are what /api/ontology/{schema,standards,validation} return;
+// the schema is requested once for the three tabs that read it.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -17,20 +20,16 @@ import { PageHeader } from '@/components/PageHeader';
 import { DomainGlyph } from '@/components/DomainGlyph';
 import { KpiStrip } from '@/components/KpiStrip';
 import { SchemaGraph } from '@/components/SchemaGraph';
+import { ClassTables, RelationTable } from '@/components/SchemaViews';
 import { apiGet } from '@/lib/api-client';
 import {
   CLASSES, DOMAINS, classBySlug, classMeta, classesIn, domainById, domainOf, relationsOf,
 } from '@/lib/ontology-meta';
+import { ontologySchema, type OntologySchema } from '@/lib/ontology-schema';
 import { useLatestRequest } from '@/lib/use-latest-request';
 
 // ── API shapes ──────────────────────────────────────────────────────────
-
-interface SchemaField { name: string; type: string; required: boolean }
-interface SchemaResponse {
-  class_count?: number;
-  relation_count?: number;
-  classes?: { name: string; fields?: SchemaField[] }[];
-}
+// The schema document is typed in lib/ontology-schema.ts.
 
 /** opinet_codes.yaml as JSON: scalars (`version`, `updated`) and one mapping
  *  per code group. `note` / `error` when the file could not be read. */
@@ -46,6 +45,11 @@ interface ValidationCheck {
 }
 interface ValidationResponse { checks?: ValidationCheck[] }
 
+// Module-level, so each loader is one function for the life of the page:
+// useResource requests again when its loader changes.
+const loadStandards = () => apiGet<StandardsResponse>('/ontology/standards');
+const loadValidation = () => apiGet<ValidationResponse>('/ontology/validation');
+
 // ── One GET, with its loading and failed states ─────────────────────────
 
 interface Resource<T> {
@@ -56,18 +60,18 @@ interface Resource<T> {
   reload: () => void;
 }
 
-function useResource<T>(path: string): Resource<T> {
+function useResource<T>(load: () => Promise<T>): Resource<T> {
   const [res, setRes] = useState<Omit<Resource<T>, 'reload'>>({ state: 'loading', data: null, error: null });
   const begin = useLatestRequest();
   const reload = useCallback(() => {
     const isLatest = begin();
     setRes((cur) => ({ state: 'loading', data: cur.data, error: null }));
-    apiGet<T>(path)
+    load()
       .then((data) => { if (isLatest()) setRes({ state: 'ready', data, error: null }); })
       .catch((e) => {
         if (isLatest()) setRes({ state: 'failed', data: null, error: e instanceof Error ? e.message : String(e) });
       });
-  }, [path, begin]);
+  }, [load, begin]);
   useEffect(() => { reload(); }, [reload]);
   return { ...res, reload };
 }
@@ -125,7 +129,7 @@ function RelationRow({ type, other, onPick }: { type: string; other: string; onP
   );
 }
 
-function SchemaTab({ schema }: { schema: Resource<SchemaResponse> }) {
+function SchemaTab({ schema }: { schema: Resource<OntologySchema> }) {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -518,19 +522,23 @@ function ValidationTab({ validation }: { validation: Resource<ValidationResponse
 
 // ── Page ────────────────────────────────────────────────────────────────
 
-type Tab = 'schema' | 'standards' | 'validation';
+type Tab = 'schema' | 'classes' | 'relations' | 'standards' | 'validation';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'schema', label: '스키마' },
+  { id: 'classes', label: '클래스와 속성' },
+  { id: 'relations', label: '관계' },
   { id: 'standards', label: '표준 코드' },
   { id: 'validation', label: '검증' },
 ];
 
 export default function MetaPage() {
   const [tab, setTab] = useState<Tab>('schema');
-  const schema = useResource<SchemaResponse>('/ontology/schema');
-  const standards = useResource<StandardsResponse>('/ontology/standards');
-  const validation = useResource<ValidationResponse>('/ontology/validation');
+  const schema = useResource(ontologySchema);
+  const standards = useResource(loadStandards);
+  const validation = useResource(loadValidation);
+  // 클래스와 속성, 관계: all of their content is the schema document.
+  const fromSchema = tab === 'classes' || tab === 'relations';
 
   return (
     <div className="flex min-h-full flex-col">
@@ -564,6 +572,12 @@ export default function MetaPage() {
 
         <div role="tabpanel" id={`meta-panel-${tab}`} aria-labelledby={`meta-tab-${tab}`} className="mt-6">
           {tab === 'schema' && <SchemaTab schema={schema} />}
+          {fromSchema && schema.state === 'failed' && (
+            <Failed what="스키마를" error={schema.error} onRetry={schema.reload} />
+          )}
+          {fromSchema && !schema.data && schema.state === 'loading' && <Loading what="스키마를" />}
+          {tab === 'classes' && schema.data && <ClassTables schema={schema.data} />}
+          {tab === 'relations' && schema.data && <RelationTable schema={schema.data} />}
           {tab === 'standards' && <StandardsTab standards={standards} />}
           {tab === 'validation' && <ValidationTab validation={validation} />}
         </div>

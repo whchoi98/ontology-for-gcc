@@ -16,9 +16,12 @@ Cognito demo passwords are not for production use. Please report security issues
   `*.cloudfront.net` so DNS provisioning never blocks the demo. ACM + custom
   domain wiring is documented in `docs/runbooks/02-add-custom-domain.md` with
   a rollback procedure.
-- **CloudFront → ALB origin auth**: A constant-time-compared origin token
-  (Secrets Manager) is required on every origin request, preventing direct
-  ALB scrapes.
+- **CloudFront → ALB origin verification**: CloudFront adds an
+  `X-Origin-Verify` header (value in Secrets Manager) to every origin request,
+  and the ALB listener forwards only requests that carry it; anything else
+  gets the default 403. The check is at the load balancer, not in the API.
+  The ALB security group also admits only the CloudFront origin-facing prefix
+  list (ADR-0019).
 
 ### Identity & Authentication
 
@@ -29,9 +32,25 @@ Cognito demo passwords are not for production use. Please report security issues
   against the Cognito JWKS endpoint with a **10-minute TTL cache**. Built-in
   Node 20 `crypto.createPublicKey({format:'jwk'})` avoids the third-party
   `jwk-to-pem` dependency (smaller attack surface, faster cold start).
-- Public paths (`/auth/*`, `/healthz`) bypass the edge auth function.
-- All other paths return **302 → /auth/login** on missing/invalid/expired
-  tokens — no implicit auth bypass.
+- Public paths (`/api/auth/*`, `/healthz`) bypass the edge auth function.
+  The ALB routes only `/api/*` and `/healthz` to the API, so the login routes
+  live under `/api/auth/`.
+- With a user pool id baked in at synth time, all other paths return
+  **302 → /api/auth/login** on missing/invalid/expired tokens. **Without one
+  the function lets every request through** (ADR-0017): that is the public
+  demo mode this PoC runs in, and it is an explicit trade-off, not a default
+  to carry into production.
+- **No default user pool in the API** (ADR-0025): outside demo mode, without
+  `COGNITO_USER_POOL_ID` and `COGNITO_CLIENT_ID` the middleware answers 503
+  rather than verifying tokens against some other pool of the account. A
+  rejected token answers `invalid token`; the reason stays in the log.
+- **OAuth `state`**: `/api/auth/login` issues a random `state` in an
+  HttpOnly, Secure, SameSite=Lax cookie scoped to `/api/auth`, and
+  `/api/auth/callback` compares it in constant time before exchanging the
+  code (login-CSRF protection).
+- **Not wired yet**: the user pool has no Hosted UI domain, and the app
+  client is created with a secret that the API's token exchange does not
+  send. Turning login on needs both resolved.
 
 ### Data & Secrets
 
@@ -51,6 +70,26 @@ Cognito demo passwords are not for production use. Please report security issues
 
 ### IAM & Bulk Loader
 
+- **ADR 0014 — task role scope**: Neptune-db actions, Bedrock inference
+  profiles and foundation models by ARN pattern, and `aoss:APIAccessAll` on
+  collections. No managed full-access policies.
+- **ADR 0025 — status reads**: the ops status page reads this deployment's
+  own resources and nothing else. The task role gets
+  `ecs:DescribeServices` on the two services,
+  `rds:DescribeDBClusters` / `rds:DescribeDBInstances` on the Neptune cluster
+  and its instances, `aoss:BatchGetCollection` conditioned on the collection
+  name, `cloudfront:GetDistribution` on the one distribution,
+  `cognito-idp:DescribeUserPool` on the one pool, and `ssm:GetParameter` on
+  the distribution-id parameter. `cloudwatch:GetMetricData` has no
+  resource-level permission and is granted on `*`.
+  **No `List*` action is granted**: `cloudfront:ListDistributions` returns
+  every distribution of the account with its origin headers, other projects'
+  `X-Origin-Verify` values included. `tests/infra/test_status_read_grants.py`
+  fails when a read has no grant or a grant has no read.
+- **Status responses carry names and states only**: no ARN, endpoint,
+  account id, pool id or guardrail id, and nothing from the distribution's
+  origin configuration. Buckets are named by role.
+
 - **ADR 0003 — Bulk Loader IAM prep**: Neptune Bulk Loader assumes a
   dedicated `BulkLoaderRole` with read access *only* to the synthetic data
   S3 prefix; no cross-bucket grants. The role's trust policy is scoped to the
@@ -58,16 +97,21 @@ Cognito demo passwords are not for production use. Please report security issues
 
 ### LLM Guardrails
 
-- **Bedrock Guardrails** (Plan 3) — input + output filters with 4 topics:
-  IPConfidential / CompetitorDisparagement / RegulationViolation /
-  HazardousChemical. Violations are surfaced to the user via SSE log events
-  and accumulated in the **Plan 5 ops_metrics buffer** for the operations
-  console.
+- **Bedrock Guardrails** (Plan 3) — content filters (sexual, violence,
+  hate, insults, misconduct, prompt attack) and PII handling (phone and
+  email anonymised, card numbers blocked) on the chat question and the chat
+  answer. No denied topics are configured. Violations are surfaced to the
+  user via SSE log events and accumulated in the **Plan 5 ops_metrics
+  buffer** for the operations console.
 - **Tool sandboxing** (ADR 0006) — the agent only dispatches to a closed
   registry of 10 tool specs (`api/services/agent.py:TOOL_SPECS`). No
   arbitrary shell or code execution paths from user input.
-- **Code Interpreter** runs in AgentCore's Firecracker sandbox — chart
-  rendering uses NanumGothic fonts, no network egress allowed.
+- **Code Interpreter is not connected in this deployment**: charts and
+  clustering are computed in the API container (matplotlib with NanumGothic,
+  scikit-learn) from values the API read itself. No model-written code is
+  executed anywhere.
+- **Containers run unprivileged** (ADR-0025): the API image as uid 10001
+  with no write access to `/app`, the web image as `node`.
 
 ### Persona & Authorization
 

@@ -9,8 +9,9 @@
 
 ## Pre-flight
 
-- [ ] `pytest tests -q` 그린 (109 passed 이상)
-- [ ] `cd web && npx tsc --noEmit` exit 0
+- [ ] `pytest tests -q` 그린
+- [ ] `cd web && npx tsc --noEmit` exit 0, `npx vitest run` 그린
+- [ ] CDK 를 고쳤으면 `cd infra-cdk && npx jest --ci` 그린
 - [ ] `python -m compileall -q api data scripts` exit 0
 - [ ] `bash tests/run-all.sh` 62/62 assertions
 - [ ] AWS account `061525506239` 의 ECR push 권한 (whchoi98 IAM user 또는 SSO)
@@ -91,6 +92,26 @@ done
 ```
 
 전형 소요: api ~3분, web ~3-4분 (ARM64 task 시작 + ALB healthy 확정).
+
+CDK 로 circuit breaker 를 배포한 뒤에는 health check 를 통과하지 못한 배포가 `FAILED` 로 끝나고
+서비스가 이전 태스크 정의로 돌아간다. 위 루프는 `COMPLETED` 만 기다리므로 `FAILED` 가 보이면
+중단하고 6b 의 로그를 확인한다.
+
+### 5b. 상태 읽기 권한과 엣지 함수 (CDK, 스택이 바뀌었을 때)
+
+`/ops/resources` 가 읽는 AWS API 의 권한과 배포 ID parameter 는 compute 와 edge 스택에 있다
+(ADR-0025). 스택을 배포하기 전에는 그 화면의 컴퓨트, 그래프, 검색, 엣지, 스토리지 그룹이
+「권한 없음」이나 「찾을 수 없음」으로 표시된다. 화면의 나머지와 시나리오는 영향이 없다.
+
+```bash
+cd infra-cdk
+npx cdk diff ontology-gcc-dev-compute ontology-gcc-dev-edge -c domain=gcc.whchoi.net
+npx cdk deploy ontology-gcc-dev-compute ontology-gcc-dev-edge -c domain=gcc.whchoi.net
+```
+
+`cdk diff` 를 먼저 읽는다. live 의 ALB listener rule 에는 손으로 만든 것이 있어(priority 50000)
+compute 스택의 diff 가 예상과 다르면 배포하지 않는다. edge 스택 배포는 Lambda@Edge 새 버전을
+CloudFront 에 연결하므로 전파에 몇 분이 걸린다.
 
 ## Verification
 
@@ -183,7 +204,10 @@ aws ecs update-service --cluster ontology-gcc-dev-cluster \
 | `exec format error` (ECS task 즉시 crash) | x86 이미지 push (ARM64 missing) | `--platform linux/arm64` 재빌드 |
 | `403 ECR push denied` | IAM 계정 잘못 (whchoi98 vs assumed-role) | `aws sts get-caller-identity` 확인, ECR 권한 있는 profile 로 |
 | ALB health check 실패 (state=unhealthy) | 컨테이너가 8000 포트 안 띄움 | CloudWatch 로그에서 `bind` 또는 `Address already in use` |
-| `Application startup` 후 즉시 `JWTError` | Cognito 환경변수 누락 | task def env `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` 확인 |
+| 모든 `/api/*` 가 `503 authentication is not configured` | 데모 모드가 아닌데 Cognito 환경변수 누락 | task def env `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` 확인. synth 시점의 환경에 값이 있어야 CDK 가 태스크에 설정한다 |
+| `/healthz` 가 `503 {"status": "degraded", "failed_routers": [...]}` | router import 실패 (문법 오류, 빠진 의존성) | `failed_routers` 의 이름으로 CloudWatch 로그에서 `router <name> not registered` 의 traceback 확인 |
+| 배포가 `FAILED` 로 끝나고 이전 태스크 정의로 복귀 | circuit breaker 가 health check 실패를 감지 | 실패한 태스크의 로그 확인 후 이미지를 고쳐 다시 배포 |
+| `/ops/resources` 의 그룹이 「권한 없음」 | 태스크 role 에 상태 읽기 권한 없음 | 5b 의 CDK 배포 |
 | `AuthorizationException 403` (OpenSearch) | task uptime 6h+ + `AWS4Auth(frozen)` (legacy) | `AWSV4SignerAuth` 적용 확인 (ADR-0012) |
 
 ## Related
@@ -193,4 +217,4 @@ aws ecs update-service --cluster ontology-gcc-dev-cluster \
 - `.claude/commands/deploy.md` (slash 명령 — SHA-pinned task def 패턴)
 
 ---
-*Last updated: 2026-05-14*
+*Last updated: 2026-12-15*

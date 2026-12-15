@@ -3,20 +3,20 @@
 > FastAPI 백엔드 (`api/main.py`)가 노출하는 모든 REST / SSE 엔드포인트.
 > Base URL — 로컬: `http://localhost:8000` · 데모: `https://gcc.whchoi.net` (legacy alias `gcc-ontology.whchoi.net` 도 동일 ECS 라우팅, ADR-0009)
 
-모든 엔드포인트는 다음 미들웨어를 통과합니다:
-- **Origin Auth** (`REQUIRE_ORIGIN_AUTH=true`): CloudFront → ALB 사이의 `X-Origin-Auth-Token` 헤더 검증.
-- **Cognito JWT** (`DEMO_PUBLIC_MODE=false`): `Authorization: Bearer ...` 또는 쿠키.
-- **Bedrock Guardrails**: 챗 입력 scrub + 인사이트 답변 output filter.
+요청이 API에 오기 전과 API 안에서 다음을 거칩니다:
+- **Origin 검증**: CloudFront가 붙인 `X-Origin-Verify` 헤더를 ALB listener가 확인하고, 없으면 403을 반환합니다. API 코드는 이 헤더를 확인하지 않습니다.
+- **Cognito JWT** (`api/middleware_auth.py`): `DEMO_PUBLIC_MODE=true`면 모든 요청을 데모 사용자로 통과시킵니다. 아니면 `Authorization: Bearer ...`나 쿠키의 ID 토큰을 검증하고, 사용자 풀 설정이 없으면 503을 반환합니다. `/healthz`와 `/api/auth/*`는 이 검사를 거치지 않습니다.
+- **Bedrock Guardrails**: 챗의 질문과 답변을 검사합니다.
 
 SSE 응답 공통 이벤트 스키마: `{"type": "phase|delta|log|final|result", "data": {...}}`. 스트림은 항상 `final` 하나로 끝난다. 실패하면 `final {ok: false, error, error_type}`이고, `error`는 고정 문장이다(예외 원문은 서버 로그에만 남는다).
 
-## 0. 운영 (`api/routers/ops.py`)
+## 0. 운영 (`api/main.py`, `api/routers/ops.py`, `api/routers/ops_resources.py`)
 
 | Method | Path | 설명 |
 |--------|------|------|
-| GET | `/healthz` | ALB 헬스체크. 의존성 lazy check. `200 {"ok": true}`. |
-| GET | `/api/ops/resources` | Neptune·OpenSearch·Bedrock endpoint 마스킹된 상태. |
-| GET | `/api/ops/{area}` | 데모 콘텐츠. `area ∈ {ingest, guardrail, memory, eval, trace}` (GCC 도메인). |
+| GET | `/healthz` | ALB 헬스체크. `200 {"status": "ok"}`. router import가 하나라도 실패했으면 `503 {"status": "degraded", "failed_routers": [...]}`를 반환해 그 태스크가 서비스에 들어가지 않는다. AWS를 호출하지 않는다. |
+| GET | `/api/ops/resources` | 이 배포의 자원 상태(`api/services/infra_status.py`, ADR-0025). `{checked_at, cache_ttl_s, compute, graph, search, edge, auth, storage, ai}`. 그룹마다 따로 응답하고, 읽지 못한 그룹은 `error`(`access_denied`, `not_configured`, `not_found`, `unreachable`, `error` 중 하나)와 빈 필드를 반환한다. 읽지 못한 값은 `null`이고 0이 아니다. 이름과 상태만 반환한다(ARN, endpoint, 계정 ID 없음, 버킷은 `role`로 표시). `ai`는 AWS를 읽은 값이 아니라 API의 설정이다(`chat_model`, `chat_effort`, `embed_model`, `rerank`, `guardrail`, `knowledge_base`, `memory`, `compute`). 태스크마다 30초 보관한다. |
+| GET | `/api/ops/stores` | 저장소에 들어 있는 내용(`api/services/store_contents.py`). `graph`는 클래스별 `{label, slug, count, sample_id, error}`와 관계 유형별 `{rel, sources, targets, count}`, 모든 클래스가 응답했을 때만 합계 `nodes`를 반환한다. `search`는 `index`, `documents`, 종류별 문서 수 `classes`, 벡터 필드 `vector`(`field`, `dimension`, `method`, `space_type`, `engine`), 예시 문서 `samples`를 반환한다. 읽기마다 실패 이유를 따로 적는다(`relationships_error`, `classes_error`, `vector_error`, `samples_error`). 태스크마다 60초 보관한다. |
 | GET | `/api/ops/live/{area}` | Neptune + 버퍼 backed 라이브 메트릭. `area ∈ {ingest, memory, eval, trace, guardrail}`. `ingest`는 객체 레지스트리의 25개 클래스를 `{class, slug, count}`로 돌려준다(`class`는 Neptune 라벨, 조회 실패는 `-1`, 60초 캐시). `trace`는 `?limit=`(1–200, 기본 100)만큼의 최근 도구 호출 `{tool, input, output, ms, ts}`(오래된 것부터, `ts`는 epoch 초)와 버퍼 전체 건수 `total`을 돌려준다. |
 
 ## 1. 시나리오 A — 검색 (`search.py`)
@@ -105,19 +105,21 @@ Body:
 
 | Method | Path | 설명 |
 |--------|------|------|
-| GET | `/api/ontology/schema` | 25 클래스 / 31 관계 / 146 datatype props 요약 (`data/schemas.py` SSoT — `generate_schema_ttl.py` 와 동일 소스, ADR-0020). |
+| GET | `/api/ontology/schema` | 클래스, 속성, 관계 선언(`data/schemas.py` SSoT, `generate_schema_ttl.py`와 같은 소스, ADR-0020). `{class_count, property_count, relation_count, relation_type_count, classes, relations, relation_types}`. 클래스는 `{name, label, slug, id_prop, loaded, fields}`이고 `loaded`는 로더 적재 목록에 있는지다. 속성은 `{name, type, values, required, identifier, default?, storage?}`이고 `storage`는 로더가 노드에 쓰면 `node`, 쓰지 않으면 `dropped`다. `relation_types`는 관계 유형마다 잇는 클래스 쌍을 나열한다. 선언을 읽은 결과이며 Neptune을 조회하지 않는다. |
 | GET | `/api/ontology/standards` | opinet 표준 코드 매핑 (`ontology/standards/opinet_codes.yaml`). |
 | GET | `/api/ontology/validation` | Neptune 적재 vs spec 검증 리포트. |
 | GET | `/api/personas` | 5 부서 페르소나 정의 (시나리오 우선순위 + 어조 메타). |
 
-## 17. 인증 (`auth.py`, prefix `/auth`)
+## 17. 인증 (`auth.py`, prefix `/api/auth`)
+
+ALB가 `/api/*`만 api 서비스로 보내므로 인증 route는 `/api/auth/` 아래에 있다. Lambda@Edge도 로그인하지 않은 요청을 `/api/auth/login`으로 보낸다. Hosted UI 도메인(`COGNITO_DOMAIN`), 앱 클라이언트(`COGNITO_CLIENT_ID`), 사용자 풀(`COGNITO_USER_POOL_ID`) 중 하나라도 없으면 `login`, `callback`, `logout`은 `503 {"error": "login is not configured"}`를 반환한다.
 
 | Method | Path | 설명 |
 |--------|------|------|
-| GET | `/auth/login` | Cognito Hosted UI OAuth redirect 시작. |
-| GET | `/auth/callback` | OAuth code → 쿠키 교환. |
-| GET | `/auth/whoami` | 현재 세션 사용자 (Cognito 토큰 디코드). |
-| GET | `/auth/logout` | 쿠키 invalidate. |
+| GET | `/api/auth/login` | Cognito Hosted UI로 302. 무작위 `state`를 `gcc_oauth_state` 쿠키(HttpOnly, 10분, path `/api/auth`)에 설정한다. |
+| GET | `/api/auth/callback` | `state`가 쿠키와 다르면 `400 {"error": "invalid_oauth_state"}`. 같으면 code를 ID 토큰으로 교환해 `gcc_id_token` 쿠키(HttpOnly, 1시간)에 설정하고 `/`로 302. |
+| GET | `/api/auth/whoami` | 로그인했으면 `{authenticated: true, email, sub, username}`. 아니면 `{authenticated: false, mode, login}`이다. `mode`는 API가 요청을 다루는 방식(`demo_public` 또는 `cognito`), `login`은 보낼 로그인 페이지가 있는지다. |
+| GET | `/api/auth/logout` | 쿠키를 지우고 Cognito 로그아웃으로 302. |
 
 ## 오류 응답
 
@@ -125,6 +127,7 @@ Body:
 |------|------|------|
 | 401 | `{"error": "authentication required"}` 등 | Cognito 토큰이 없거나 유효하지 않다(`api/middleware_auth.py`). |
 | 404 | `{"detail": "..."}` | 없는 타입 슬러그나 노드 id. |
+| 503 | `{"error": "authentication is not configured"}` | 데모 모드가 아닌데 API에 사용자 풀 설정이 없다. 호출한 쪽의 문제가 아니라 배포 설정 문제다. |
 | 422 | `{"detail": [{loc, msg, type}, …]}` | body나 쿼리가 모델 제약(길이, 범위, 필수 값)을 벗어났다. |
 
 SSE 엔드포인트는 시작한 뒤의 실패를 HTTP 상태가 아니라 `final {ok: false, error, error_type}`로 알린다. 웹의 `httpErrorMessage()`(`web/lib/api-client.ts`)는 401, 422, 429, 5xx에 고정 문장을 쓰고, 그 밖의 상태는 `detail`이 문자열일 때만 그 문장을 덧붙인다. JSON이나 HTML 원문은 화면에 표시하지 않는다.

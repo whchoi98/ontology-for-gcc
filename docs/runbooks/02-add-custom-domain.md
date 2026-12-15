@@ -40,11 +40,16 @@ CLIENT_ID=XXXXXXXXXXXX
 EXISTING=$(aws cognito-idp describe-user-pool-client \
   --user-pool-id "$USER_POOL_ID" --client-id "$CLIENT_ID" \
   --query 'UserPoolClient.CallbackURLs' --output json)
-NEW=$(echo "$EXISTING" | jq '. + ["https://gcc-ontology.whchoi.net/auth/callback"] | unique')
+NEW=$(echo "$EXISTING" | jq '. + ["https://gcc-ontology.whchoi.net/api/auth/callback"] | unique')
 aws cognito-idp update-user-pool-client \
   --user-pool-id "$USER_POOL_ID" --client-id "$CLIENT_ID" \
   --callback-urls "$NEW"
 ```
+
+콜백 경로는 `/api/auth/callback` 이다. ALB 가 `/api/*` 만 api 서비스로 보내고, API 가
+`redirect_uri` 로 이 주소를 보낸다(`api/routers/auth.py`). Cognito 는 등록된 주소와 글자
+그대로 비교하므로 `/auth/callback` 으로 등록하면 로그인이 `redirect_mismatch` 로 끝난다.
+로그아웃 주소(`LogoutURLs`)는 `/` 로 끝나게 등록한다.
 
 ## 검증 절차
 

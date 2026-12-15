@@ -209,7 +209,9 @@ def reprocess_from_cache() -> int:
 ## 3. Neptune 적재 (`data/loader/cypher_bulk.py`)
 
 > ⚠ 과거의 `data/load_graph.py` (NODE_FILES 매니페스트) 는 mfg 잔재로 **제거됨** (ADR-0021).
-> live 적재는 `data/loader/cypher_bulk.py` 이며 `data/load.py` (`--neptune` / `--edges`) 가 호출한다.
+> 노드의 UNWIND MERGE 는 `python -m data.loader.cypher_bulk` (NODE_MAP 순회) 가, 엣지는 `python -m data.load --edges` (`cypher_bulk.load_all_edges()`) 가 실행한다.
+> `data/load.py --neptune` 은 `cypher_bulk` 를 호출하지 않고 Neptune bulk loader (`data/loader/bulk_neptune.py` 의 `submit` / `poll`) 에 `s3://…/nodes/` 를 제출한다.
+> `--edges` 를 주면 `data/load.py` 는 엣지만 적재하고 끝난다. 같은 명령에 준 다른 플래그는 실행되지 않는다.
 
 ### 3.1 S3 prefix → (라벨, pk_field) 매핑
 
@@ -387,6 +389,8 @@ aws ecs run-task --cluster ontology-gcc-dev-cluster \
 ```
 
 API 이미지를 재사용 — 별도 loader 이미지 빌드 불필요.
+
+> 위 명령은 `--edges` 가 있어 엣지만 적재한다 (`data/load.py` 가 `--edges` 분기에서 먼저 끝난다). 노드, 검색 인덱스, 날씨를 다시 적재하려면 `--edges` 없이 한 번 실행하고 엣지는 별도 태스크로 실행한다.
 
 ### 5.2 KMA 부분 재처리
 

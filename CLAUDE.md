@@ -37,8 +37,8 @@ A search · B chat (Cally) · C insights · D persona-match · E cluster · F lo
 | Graph DB | Amazon Neptune (openCypher endpoint) |
 | Search | OpenSearch Serverless (Nori BM25 + Cohere KNN, RRF fusion) |
 | Foundation models | Bedrock Claude Sonnet 5.5 for chat/insights (effort `low`, ADR-0023), Cohere embed-v4 for vectors, Cohere rerank-v3 |
-| Memory | AgentCore Memory (short-term session + long-term user namespaces) |
-| Sandbox | AgentCore Code Interpreter Firecracker microVM (matplotlib + NanumGothic) |
+| Memory | AgentCore Memory (short-term session + long-term user namespaces) — wired in code, off until a memory is provisioned (AiStack exports a placeholder id) |
+| Sandbox | Not connected in this deployment — charts (matplotlib + NanumGothic) and clustering run in the API container; `services/code_interpreter.py` is the one file to connect an AgentCore Code Interpreter |
 | Maps | react-simple-maps + d3-geo + Korean sido GeoJSON (KOSTAT 행정구역코드) |
 | Auth | Cognito user pool + Lambda@Edge cookie auth at CloudFront — synth-time `USER_POOL_ID` baked, empty pool 시 DEMO bypass (ADR-0017) |
 | Edge | CloudFront distribution → ALB (HTTP origin, SG-locked to CF prefix list) |
@@ -69,14 +69,16 @@ ontology-gcc/
 │   │   ├── ontology.py          # 온톨로지 메타 (schema/standards/validation)
 │   │   ├── personas.py          # 5 부서 페르소나 (GET /api/personas)
 │   │   ├── auth.py              # /auth/* Cognito OAuth
-│   │   └── ops.py               # /healthz · /api/ops/{area} · /api/ops/live/*
+│   │   ├── ops.py               # /api/ops/live/* (ingest, memory, eval, trace, guardrail)
+│   │   └── ops_resources.py     # /api/ops/resources · /api/ops/stores (ADR-0025)
 │   ├── services/         Bedrock / Neptune / OpenSearch / AgentCore wrappers
 │   ├── middleware_auth.py Cognito JWT verification
 │   ├── aws_clients.py    boto3 client factories (cached)
 │   └── Dockerfile        Single image used as both API server and one-shot loader
 ├── web/                  Next.js 14 App Router frontend
-│   ├── app/              Routes for scenarios A-N + objects + ops + meta + cally + codegraph
-│   ├── components/       PersonaSwitch, GuidedTour, CytoscapeView, Sidebar
+│   ├── app/              Routes for scenarios A-N + objects + ops (architecture, resources, stores, live areas) + meta + cally + codegraph
+│   ├── components/       PersonaSwitch, GuidedTour, CytoscapeView, Sidebar, ArchitectureFlow, OpsParts, SchemaViews
+│   ├── __tests__/        vitest — architecture map rules + page interactions (jsdom)
 │   └── lib/              api-client.ts (REST + SSE), use-sse-run.ts / use-chat.ts (run model), mirrors of API registries (personas, ontology-meta, standards, input-limits)
 ├── infra-cdk/            AWS CDK v2 infrastructure (TypeScript)
 │   ├── bin/              Entry point — instantiates all stacks
@@ -92,8 +94,8 @@ ontology-gcc/
 │   └── output/           JSON/NDJSON outputs (also synced to S3)
 ├── ontology/             classes/*.yaml (25), relations/edges.yaml (31), standards/opinet_codes.yaml,
 │                         mappings/raw_to_ontology.csv, schema.ttl (generated from data/schemas.py)
-├── tests/                Pytest suite — smoke (router imports) + tests/api/ (httpx integration)
-├── docs/                 Architecture (KR/EN bilingual), api-reference, onboarding, data-pipeline, ADRs (decisions/0001-0024), runbooks (01 deploy / 02 domain / 03 incident / 04 secret / 05 data-reload / 06 object-explorer-edge-reload)
+├── tests/                Pytest suite — smoke (router imports) + tests/api/ (httpx integration, web contract) + tests/infra/ (CDK source vs API)
+├── docs/                 Architecture (KR/EN bilingual), api-reference, onboarding, data-pipeline, ADRs (decisions/0001-0025), runbooks (01 deploy / 02 domain / 03 incident / 04 secret / 05 data-reload / 06 object-explorer-edge-reload)
 ├── prompts/              Reusable LLM prompt 가이드 (sse-agent-design, cross-browser-popup-pattern)
 ├── scripts/              eval harness, codegraph labeling, scenario scaffolding, git hooks, KMA secret setup, object-edge probe
 ├── .claude/              Project harness — agents, skills, hooks, commands, settings
@@ -125,12 +127,13 @@ cd infra-cdk && npx cdk deploy --all -c domain=gcc.whchoi.net
 # Force ECS rollout (after image push)
 aws ecs update-service --cluster ontology-gcc-dev-cluster --service ontology-gcc-dev-api --force-new-deployment
 
-# Reload synthetic data via one-shot ECS task (uses the API image with overridden command)
+# Reload synthetic data via one-shot ECS task (uses the API image with overridden command).
+# With `--edges`, data.load loads edges only and exits; run once without it to reload nodes, index and weather.
 aws ecs run-task --cluster ontology-gcc-dev-cluster --task-definition ontology-gcc-dev-api \
   --overrides '{"containerOverrides":[{"name":"api","command":["python","-m","data.load","--neptune","--opensearch","--weather","--edges"]}]}'
 
-# Frontend type check
-cd web && npx tsc --noEmit
+# Frontend type check and unit tests
+cd web && npx tsc --noEmit && npx vitest run
 
 # Wow-query evaluation (live deployed CloudFront — needs DEMO_PUBLIC_MODE or session cookie)
 python3 scripts/eval_wow_queries.py
@@ -159,7 +162,7 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 
 - All chat and insights Bedrock Converse calls use Claude Sonnet 5.5 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`). Do not silently downgrade to Haiku.
 - Sonnet 5.5 rules, all encoded in `api/services/bedrock.py` (ADR-0023): no sampling parameters (`temperature` is rejected); thinking counts toward `maxTokens`, so budgets are large; depth is `GCC_SONNET_EFFORT` (default `low`, keeps the first token inside CloudFront's 30s origin read timeout); read text with `text_of()` / `stream_text()`, never `content[0]['text']`; in a tool loop append `StreamedMessage.content()` unchanged (reasoning blocks included); a turn can end with `refusal` or `max_tokens` — pass `stop_reason` on.
-- Reranker is Cohere `rerank-v3` via cross-region inference profile. Falls back to RRF order on any error.
+- Reranker is Cohere `rerank-v3` via cross-region inference profile, called only when `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` is set (this deployment has none and keeps the RRF order). Falls back to RRF order on any error.
 
 ### Infrastructure
 
@@ -171,19 +174,21 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 
 ### Security
 
-- Origin auth: CloudFront forwards a Secrets-Manager-backed `X-Origin-Auth-Token` header. ALB security group restricts ingress to the AWS-managed `com.amazonaws.global.cloudfront.origin-facing` prefix list — *port 80 only* (SG rule service quota 로 443 추가 보류, ADR-0019).
-- Cognito: RS256 JWTs, JWKS cached with TTL, constant-time origin token comparison.
-- IAM scope: task role 은 NeptuneFullAccess / `bedrock:*` / `aoss:*` 없음 — Neptune-db actions on cluster ARN, Bedrock inference-profile + foundation-model ARN 패턴, AOSS collection ARN 만 (ADR-0014).
+- Origin verification: CloudFront adds a Secrets-Manager-backed `X-Origin-Verify` header and the ALB listener forwards only requests that carry it (default action 403). The API does not check it. ALB security group restricts ingress to the AWS-managed `com.amazonaws.global.cloudfront.origin-facing` prefix list — *port 80 only* (SG rule service quota 로 443 추가 보류, ADR-0019).
+- Cognito: RS256 JWTs, JWKS cached with TTL. No default user pool: outside demo mode without `COGNITO_USER_POOL_ID` / `COGNITO_CLIENT_ID` the middleware answers 503. Auth routes live under `/api/auth/` (the ALB sends only `/api/*` to the API); login issues an OAuth `state` the callback verifies. Login is not wired end to end yet (no Hosted UI domain; the app client has a secret the API does not send).
+- IAM scope: task role 은 NeptuneFullAccess / `bedrock:*` / `aoss:*` 없음 — Neptune-db actions on cluster ARN, Bedrock inference-profile + foundation-model ARN 패턴, AOSS collection ARN 만 (ADR-0014). 운영 상태 화면의 describe 권한은 이 배포의 자원에만 준다: ECS, Neptune, AOSS, CloudWatch 는 ComputeStack, CloudFront, Cognito, SSM 은 EdgeStack. `List*` action 은 주지 않는다 (ADR-0025).
 - AOSS network policy: collection 은 `AllowFromPublic: false` + `SourceVPCEs: [vpce-0d638a0ed56410be0]` (retail VPCE 재사용 — VPC 당 1 VPCE 제한, ADR-0016). Dashboard 만 `AllowFromPublic: true` (운영 디버깅).
-- Bedrock Guardrails apply on chat input scrub and insights answer output.
+- Bedrock Guardrails check the chat question and the chat answer (content filters + PII; no denied topics configured).
+- Ops read rules (ADR-0025): the ops pages show only what the API read. A failed read carries its reason (`access_denied`, `not_configured`, `not_found`, `unreachable`, `error`) and empty fields, never a zero; responses carry names and states only (no ARN, endpoint or account id).
+- Containers run unprivileged: API image uid 10001, web image `node`.
 - See [SECURITY.md](SECURITY.md) for explicit demo trade-offs and production migration plan.
 
 ### Testing & CI
 
-- **Test layout**: `tests/test_smoke.py` (router import tests, one per scenario) + `tests/api/` (Pydantic models, /healthz, /api/search integration with `httpx.AsyncClient` + boto3 mocked at import-site) + `infra-cdk/test/stacks.test.ts` (Jest snapshot per stack).
+- **Test layout**: `tests/test_smoke.py` (router import tests, one per scenario) + `tests/api/` (Pydantic models, /healthz, /api/search integration with `httpx.AsyncClient` + boto3 mocked at import-site, `test_web_contract.py` for the web mirrors) + `tests/infra/` (CDK source against the API: status-read grants, resource names, callback path) + `infra-cdk/test/stacks.test.ts` (Jest snapshot per stack) + `web/__tests__/` (vitest).
 - **Env defaults**: `tests/conftest.py` sets dummy values for every `api.config.Settings` field at collection time + `DEMO_PUBLIC_MODE=true` + `REQUIRE_ORIGIN_AUTH=false`. Production deployments leave these unset (fail-closed defaults).
 - **Mocking**: patch at the import-site (`patch("api.routers.search.search.hybrid_search", ...)`), not at the source module. Keeps tests isolated from real AWS.
-- **CI gates** (`.github/workflows/ci.yml`): four jobs run on push/PR to `main` with concurrency cancel-in-progress — `python-ast` (compileall), `tsc-check` (matrix [web, infra-cdk]), `cdk-synth` (dummy account + jest snapshots), `pytest`. Wall time <13s for the test jobs.
+- **CI gates** (`.github/workflows/ci.yml`): four jobs run on push/PR to `main` with concurrency cancel-in-progress — `python-ast` (compileall), `tsc-check` (matrix [web, infra-cdk]; the web leg installs with `npm ci --legacy-peer-deps` and also runs `npx vitest run`), `cdk-synth` (dummy account + jest snapshots), `pytest`. Wall time <13s for the test jobs.
 - **Snapshot updates**: after intentional CDK changes run `cd infra-cdk && npx jest -u` and review the diff. Snapshot lives at `infra-cdk/test/__snapshots__/stacks.test.ts.snap`.
 - **Wow-query eval enforcement**: `scripts/eval_wow_queries.py` exits 1 at <85% pass rate (matches threshold in `.claude/commands/test-all.md`). Eval script needs a deployed CloudFront — for offline CI use the pytest suite.
 
@@ -202,11 +207,13 @@ When a session-level decision changes any of the following, update the correspon
 - Adding a new scenario (A-N (14개) badge): update sidebar in `web/components/Sidebar.tsx`, add page under `web/app/<slug>/`, add API router under `api/routers/<slug>.py`, register in `api/main.py`, add a typed function + response types in `web/lib/api-client.ts`, add a card to the home page grid in `web/app/page.tsx` (with a unique color from the `CARD_COLOR` map), document the route in [docs/api-reference.md](docs/api-reference.md), add a CHANGELOG entry (EN + KR), append a smoke-test parametrize entry in `tests/test_smoke.py`, and add a step to `web/components/GuidedTour.tsx`.
 - Adding a new Knowledge Graph node type: update `_TYPE_REGISTRY` in `api/routers/objects.py`, `TYPE_META` in `web/app/objects/[type]/page.tsx`, sidebar 객체 탐색 section in `web/components/Sidebar.tsx`, `_CLASSES`/`_RELATIONS` in `api/routers/ontology.py`, the home page chip group in `web/app/page.tsx`, and (if persistent in synthetic data) `data/schemas.py` + a generator in `data/synthetic/`.
 - Adding a new agent tool: register in `api/services/agent.py:TOOL_SPECS` (JSON Schema), add a branch to `_dispatch_tool`, and update the system prompt with chaining hints if the tool depends on another (e.g., `semantic_search` → `fuel_grade_lookup`).
-- Adding a new domain or alias: update CloudFront alias, ACM cert (us-east-1), Cognito callback URLs (full re-PUT — `update-user-pool-client` clobbers config), API task-def `PUBLIC_DOMAIN` env, and Route53. Lambda@Edge derives `redirect_uri` from the request `Host` header so it adapts automatically.
+- Adding a new domain or alias: update CloudFront alias, ACM cert (us-east-1), Cognito callback URLs (`/api/auth/callback`, full re-PUT — `update-user-pool-client` clobbers config), API task-def `APP_BASE_URL` env, and Route53. Lambda@Edge derives `redirect_uri` from the request `Host` header so it adapts automatically.
 - Changing an environment variable: update [.env.example](.env.example), CDK task-definition env block in `infra-cdk/lib/compute-stack.ts`, the env section in [README.md](README.md), and the deployment runbook in `docs/runbooks/`.
 - Changing IAM scope: update [SECURITY.md](SECURITY.md) and the relevant ADR in `docs/decisions/`.
 - Adding an architectural decision: create `docs/decisions/NNNN-<slug>.md` from `.template.md`, link it from the relevant module-level CLAUDE.md "Key Design Decisions" section, and reference it from inline code with `@see ADR-NNNN`.
 - Adding a new agent / skill / hook: register in `.claude/settings.json` (hooks only), document the trigger condition in the agent/skill `description` frontmatter, and update this CLAUDE.md "Harness" subsection if the count or pattern changes.
+- Adding an AWS read to the ops status page (`api/services/infra_status.py`): grant the action on that one resource in `infra-cdk/lib/compute-stack.ts` or `edge-stack.ts`, add it to `ACTION_OF` in `tests/infra/test_status_read_grants.py`, mirror the response type in `web/lib/api-client.ts`, and update SECURITY.md. Never a `List*` call.
+- Changing a component, route, limit or flow the architecture page describes: update `web/lib/architecture-flow.ts` — `tests/api/test_web_contract.py` and `web/__tests__/architecture-flow.test.ts` fail until it matches the code.
 - Adding a new test surface: add the file under `tests/` (smoke) or `tests/api/` (FastAPI integration); env defaults belong in `tests/conftest.py`; wire into `.github/workflows/ci.yml` if it needs a new job.
 
 ## Memory References

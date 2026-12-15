@@ -20,8 +20,8 @@ web/
 │   ├── <scenario>/page.tsx   시나리오 A–N (search, chat, insights, persona-match, cluster, lookalike, campaign-roi,
 │   │                         network-map, compliance, external-signal, outlier, payment, journey, weather)
 │   ├── objects/[type]/       객체 탐색 — 목록 / 1-hop 그래프 / 속성 3-pane
-│   ├── meta/                 스키마와 표준 코드 — 스키마 그래프, 표준 코드 표, 노드 수 검증 탭
-│   ├── ops/                  운영 콘솔
+│   ├── meta/                 스키마와 표준 코드 — 탭 다섯 개: 스키마 그래프, 클래스와 속성, 관계, 표준 코드, 노드 수 검증
+│   ├── ops/                  운영 콘솔 — 개요, architecture(배포 구성과 동작 방식), resources(자원 상태), stores(저장소 내용), [area](적재, 가드레일, 메모리, 평가, 도구 호출)
 │   ├── codegraph/            graphify 코드 지식 그래프
 │   └── cally/                챗봇 전용 화면 (FloatingChat이 popup 또는 iframe으로 띄움, chrome 없음)
 ├── components/
@@ -41,12 +41,18 @@ web/
 │   ├── CytoscapeView.tsx     그래프 뷰어 — 도메인 색과 모양, 앵커 중심 배치, 범례와 확대 버튼은 캔버스 아래 줄
 │   ├── SubgraphView.tsx      검색 결과용 그래프 (CytoscapeView 래퍼)
 │   ├── SchemaGraph.tsx       클래스 25개와 관계 31개의 스키마 그래프 — /meta
+│   ├── SchemaViews.tsx       클래스별 속성 표와 관계 유형 표 — /meta의 「클래스와 속성」, 「관계」 탭
+│   ├── ArchitectureFlow.tsx  아키텍처 지도(SVG)와 흐름 재생, 단계 설명, 구성 요소 표 — /ops/architecture
+│   ├── OpsParts.tsx          운영 화면 공용 — useLoad(), Lead, Toolbar, Section, StateBadge, ReasonNotice, 숫자와 시각 포맷
+│   ├── SidebarAuth.tsx       사이드바 아래의 세션 표시 — 데모 모드, 로그인 설정 없음, 로그인, 로그아웃
 │   ├── MarkdownView.tsx      react-markdown v10 + remark-gfm
 │   ├── ChatThread.tsx        대화 목록 — 가드레일 결과, 진행 메모, 도구, 답변, 종료 사유
 │   ├── ChatComposer.tsx      후속 질문 + 입력창 + 보내기/중단 (Enter 전송, 한글 조합 중에는 전송 안 함)
 │   ├── ToolCallPanel.tsx     한 턴의 도구 호출 (입력, 결과 앞부분) — /chat 오른쪽 pane
 │   ├── StationChatPanel.tsx  권역 경쟁 지도의 주유소 도우미
 │   └── FloatingChat.tsx      Cally 런처 — 화면 오른쪽 아래 고정, /cally를 popup 또는 iframe modal로 연다
+├── __tests__/                vitest — architecture-flow.test.ts(지도의 배치, 문구, 상태 규칙), ops-architecture.test.tsx(jsdom 화면 동작)
+├── vitest.config.mts         테스트 설정 (기본 환경 node, DOM 테스트는 파일 첫 줄에 `// @vitest-environment jsdom`)
 └── lib/
     ├── api-client.ts         apiUrl(), streamSSE(), apiGet/apiPost, 객체 탐색과 ops 헬퍼
     ├── use-sse-run.ts        useSseRun() — 시나리오 스트림 한 번의 실행(시작, 단계, 중단, 오류)
@@ -59,6 +65,9 @@ web/
     ├── personas.ts           부서 5개 (id, 이름, 아이콘, 시나리오 우선순위) — API의 PERSONA_REGISTRY 미러
     ├── persona-context.tsx   useActivePersona() — active, setActive, ownSwitches
     ├── ontology-meta.ts      클래스 25개, 도메인 5개(색 + 모양), 관계 31개 — 레지스트리 미러
+    ├── ontology-schema.ts    /api/ontology/schema 응답 타입과 요청
+    ├── architecture-flow.ts  아키텍처 지도의 데이터 — 노드, 연결, 영역, 흐름 6개와 상태 계산
+    ├── probe-reason.ts       운영 읽기 실패 이유 다섯 가지의 화면 문구 — API의 ProbeError 미러
     ├── standards.ts          시도 17개, 유종, 주유소 상표 — ontology/standards/opinet_codes.yaml 미러
     ├── input-limits.ts       자유 입력의 maxLength — API의 Field(max_length) 미러
     ├── graph-layout.ts       인스턴스 그래프 배치 계산 (앵커 가운데, 들어오는 쪽 왼쪽, 나가는 쪽 오른쪽)
@@ -66,7 +75,7 @@ web/
     └── types.ts              Persona, CytoscapeGraph
 ```
 
-`lib/personas.ts`, `lib/scenarios.ts`, `lib/ontology-meta.ts`, `lib/standards.ts`, `lib/input-limits.ts`, `lib/use-chat.ts`(도구와 가드레일 문구), `lib/chat-samples.ts`는 `tests/api/test_web_contract.py`가 API와 맞는지 확인한다. 이 파일들을 고치면 그 테스트를 실행한다(`pytest tests/api/test_web_contract.py`).
+`lib/personas.ts`, `lib/scenarios.ts`, `lib/ontology-meta.ts`, `lib/standards.ts`, `lib/input-limits.ts`, `lib/use-chat.ts`(도구와 가드레일 문구), `lib/chat-samples.ts`, `lib/api-client.ts`(운영 응답 타입), `lib/probe-reason.ts`, `lib/architecture-flow.ts`(지도에 적힌 값과 파일 경로)는 `tests/api/test_web_contract.py`가 API와 맞는지 확인한다. 이 파일들을 고치면 그 테스트를 실행한다(`pytest tests/api/test_web_contract.py`).
 
 ## 디자인 규칙
 
@@ -82,7 +91,7 @@ web/
 - **크기**: 간격과 고정 높이는 4px 격자. 가장 작은 글자는 `text-2xs`(11px). radius는 역할로 정한다 — `rounded-sm` 태그, `rounded-md` 컨트롤, `rounded-lg` 카드, `rounded-xl` 패널.
 - **글꼴**: IBM Plex Sans KR(`font-sans`)과 IBM Plex Mono(`font-mono`). id, 건수, 금액, 파이프라인 줄은 mono.
 - **아이콘**: lucide-react만. `w-4 h-4`(작은 버튼 안은 `btn`이 크기를 정함), `strokeWidth={1.5}`, 색은 글자 역할을 따른다.
-- **모션**: `transition-colors` / `transition-opacity`만. `live-dot`은 지금 실행 중인 것에만 붙인다.
+- **모션**: `transition-colors` / `transition-opacity`만. `live-dot`은 지금 실행 중인 것에만 붙인다. 예외는 아키텍처 지도의 선 하나다: 지금 단계의 호출을 나타내는 선만 `flow-fwd` / `flow-back`으로 점선이 흐르고, `prefers-reduced-motion`에서는 멈춘다. 방향은 화살촉이 나타내므로 모션이 없어도 읽힌다.
 - **id 태그** — `id-tag`(mono 칩 + 왼쪽 accent 띠)는 엔터티 id와 표준 코드만 입는다: 비식별고객번호, 주유소 코드, 캠페인 코드, 쿠폰 번호, Opinet과 KOSTAT 코드. 이 화면의 유일한 고유 장식이므로 다른 곳에 쓰지 않는다. AWS 자원 id나 평가 케이스 id는 `font-mono` 글자로만 적는다.
 - **숫자**: `toLocaleString('ko-KR')`, 단위는 숫자 뒤에 붙인다(`1.2억 원`, `34건`). API 필드는 `null`일 수 있으므로 가드를 거쳐 `—`로 표시한다. 0으로 바꾸지 않는다.
 
@@ -98,6 +107,8 @@ web/
 - **JSON 요청은 `apiGet` / `apiPost`** — 페이지와 컴포넌트에서 `fetch`를 직접 쓰지 않는다. URL은 `apiUrl()`이 만든다(`/api`를 하드코딩하지 않는다). 응답이 겹칠 수 있는 폼은 `useLatestRequest()`로 최신 요청만 반영한다.
 - **입력 길이** — 자유 입력은 `lib/input-limits.ts`의 값을 `maxLength`로 건다(챗 4,000자, 검색 500자). API의 422가 화면에 그대로 나오지 않게 한다.
 - **선택지는 표준 코드에서** — 시도, 유종, 상표처럼 값이 정해진 입력은 `lib/standards.ts`의 목록으로 `<select>`를 만든다. 자유 입력으로 받으면 오타가 "결과 없음"으로 보인다.
+- **운영 화면은 읽은 값만 표시한다** (ADR-0025) — `/ops/resources`와 `/ops/stores`는 `useLoad()`로 한 번 읽고, 읽지 못한 그룹은 `ReasonNotice`로 이유를 표시한다. 값이 `null`이면 `—`이고 0으로 바꾸지 않는다. AWS 자원의 이름은 `font-mono` 글자로 적고 `id-tag`를 쓰지 않는다. 응답 타입은 `lib/api-client.ts`에 있고 API의 Pydantic 모델과 필드가 같아야 한다.
+- **아키텍처 지도는 데이터다** — 노드, 연결, 흐름, 단계 문구는 `lib/architecture-flow.ts`에 적고 `ArchitectureFlow.tsx`는 표시만 한다. 문구에 모델 이름을 적지 않는다(모델 ID는 `/api/ops/resources`가 반환한 값을 표시한다). 코드를 가리키는 값(입력 길이, 도구 수, 쿠키 이름, 경로)을 적으면 contract 테스트에 대조 항목을 추가한다. 선이 노드나 영역 제목을 지나가지 않는지는 `__tests__/architecture-flow.test.ts`가 확인한다.
 - **온톨로지 메타는 한 곳** — 클래스 이름, 설명, 아이콘, 도메인, 관계는 `lib/ontology-meta.ts`에서 읽는다. 페이지마다 사본을 두지 않는다. 노드 수는 코드에 적지 않고 `opsIngest()`(`/api/ops/live/ingest`)로 읽는다.
 - **시나리오와 부서도 한 곳** — 제목과 설명은 `lib/scenarios.ts`, 부서 이름과 우선순위는 `lib/personas.ts`. 페이지에 `PERSONA_LABEL` 같은 사본을 두지 않는다(`personaLabel(active)`).
 - **문구는 API가 하는 일만 말한다** — 건수("139K 거래"), 모델 이름("Sonnet 4.6"), 쓰지 않는 기술(rerank)을 화면 문구에 적지 않는다. 건수는 응답에서 읽고, 모델은 하는 일("요약 작성")로 적는다. 느낌표, 인사말, 과장어를 쓰지 않고, 제목과 레이블과 버튼은 마침표 없이 끝낸다.
@@ -121,6 +132,7 @@ web/
 
 ```bash
 cd web && npx tsc --noEmit        # 타입 검사 — 깨끗해야 함
+cd web && npx vitest run          # 단위 테스트 (지도 규칙 + jsdom 화면 동작)
 cd web && npm run build           # next build
 cd web && npm run dev             # http://localhost:3000 (API 없이는 빈 상태와 오류 상태만 확인 가능)
 
@@ -130,6 +142,8 @@ docker build --platform linux/arm64 -f web/Dockerfile \
 ```
 
 ARM64 빌드가 필수다. ECS 서비스 `ontology-gcc-dev-web`은 `:latest`와 SHA 태그를 쓴다. 사이드바의 버전은 `NEXT_PUBLIC_APP_VERSION`이 있을 때만 표시한다.
+
+의존성은 `npm ci --legacy-peer-deps`로 설치한다. lock 파일에 eslint 9와 `eslint-config-next` 14의 peer 충돌이 있어 옵션 없는 `npm ci`는 실패한다(Dockerfile과 CI도 같은 옵션을 쓴다). 이미지는 `node` 사용자로 실행한다.
 
 빌드 컨텍스트는 저장소 루트다. 무엇을 컨텍스트에서 뺄지는 `web/Dockerfile.dockerignore`가 정한다(`web/.dockerignore`는 루트 컨텍스트에서 읽히지 않아 삭제했다). 호스트의 `node_modules`와 `.next`는 이미지에 들어가지 않고, 이미지 안에서 `npm ci`와 `next build`를 실행한다.
 

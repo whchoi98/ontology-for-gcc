@@ -22,9 +22,9 @@ Scenarios span semantic search, conversational marketer agent with multi-turn me
 
 ## Features
 
-- **Semantic Search (A)** — Korean natural-language queries through OpenSearch BM25 (Nori) + Cohere KNN hybrid, fused with reciprocal-rank fusion, then reranked with `cohere.rerank-v3` and visualized as a 1-hop knowledge subgraph.
-- **Conversational Marketer Agent (B)** — Bedrock Converse multi-turn with AgentCore Memory short/long-term recall and 10 tool definitions, streamed via SSE with a live tool-call panel.
-- **MD Insights (C)** — Sonnet 5.5 streaming Korean summary plus AgentCore Code Interpreter rendering matplotlib PNG charts with NanumGothic Korean glyphs.
+- **Semantic Search (A)** — Korean natural-language queries through OpenSearch BM25 (Nori) + Cohere KNN hybrid, fused with reciprocal-rank fusion and visualized as a 1-hop knowledge subgraph. A Cohere reranker runs only when one is configured; this deployment has none and keeps the RRF order.
+- **Conversational Marketer Agent (B)** — Bedrock Converse multi-turn with 10 tool definitions, streamed via SSE with a live tool-call panel. AgentCore Memory recall is wired in the code and stays off until a memory is provisioned.
+- **MD Insights (C)** — Sonnet 5.5 streaming Korean summary plus matplotlib PNG charts with NanumGothic Korean glyphs, rendered in the API container. The AgentCore Code Interpreter is not connected in this deployment.
 - **Persona Match (D)** — 5-department personas (마케팅·고객전략·데이터·AI·CRM·회원사업·리테일영업) graph walk with weighted KPI scoring.
 - **Customer Clustering (E)** — sklearn KMeans 6 clusters with LLM-driven cluster labels, write-back to Cluster nodes.
 - **Lookalike Expansion (F)** — Cohere embed-v4 seed + OpenSearch KNN top-X% similarity expansion.
@@ -115,13 +115,17 @@ open https://drgcjkihqi37f.cloudfront.net
 | `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` | Cross-region inference profile for reranker | (set per environment) |
 | `BEDROCK_EMBED_MODEL_ID` | Embedding model | `global.cohere.embed-v4:0` |
 | `AGENTCORE_MEMORY_ID` | AgentCore Memory store ID | resolved from CDK output |
-| `COGNITO_USER_POOL_ID` | Cognito user pool for SSO | resolved from CDK output |
-| `ORIGIN_AUTH_SECRET_ARN` | CloudFront-to-ALB shared secret ARN | resolved from CDK output |
+| `COGNITO_USER_POOL_ID` | Cognito user pool whose ID tokens the API accepts. Read by CDK at synth time: baked into the edge function and set on the API task. Empty means public demo mode (ADR-0017) | (empty) |
+| `COGNITO_CLIENT_ID` | App client of that pool (token audience) | (empty) |
+| `COGNITO_DOMAIN` | Hosted UI host, without `https://`. Without it the login routes answer 503 | (empty) |
+| `APP_BASE_URL` | Public base URL for the OAuth redirect and logout URLs | `https://gcc.whchoi.net` |
+| `DEMO_PUBLIC_MODE` | `true` lets every request through as the demo user. Set by the dev stage, omitted with `-c stage=prod` (ADR-0015) | `false` |
+| `GCC_RESOURCE_PREFIX` | Name prefix of this deployment's resources; the ops pages derive resource names from it (ADR-0025) | `ontology-gcc-dev` |
+| `GCC_CLOUDFRONT_DISTRIBUTION_ID` | Distribution id for the status page. Empty reads the SSM parameter `/<prefix>/edge/distribution-id` | (empty) |
 | `RAW_DOCS_BUCKET` | S3 bucket for KB raw documents | `ontology-gcc-dev-raw-docs-<account>` |
 | `UPLOADS_BUCKET` | S3 bucket for user uploads | `ontology-gcc-dev-uploads-<account>` |
 | `SYNTHETIC_DATA_BUCKET` | S3 bucket for loader sync | `ontology-gcc-dev-synthetic-data-<account>` |
 | `ONTOLOGY_ENV` | Environment name | `dev` |
-| `PUBLIC_DOMAIN` | CloudFront distribution domain | resolved from CDK output |
 
 ## Project Structure
 
@@ -195,7 +199,7 @@ See [docs/api-reference.md](docs/api-reference.md) for the full OpenAPI surface,
 - `POST /api/weather/correlate` (Scenario N — 1275 days × 17 sido)
 - `GET  /api/objects/{type}` and `/api/objects/{type}/{id}` (25 클래스 객체 탐색)
 - `GET  /api/ontology/{schema,standards,validation}` and `/api/personas`
-- `GET  /healthz`, `/api/ops/resources`, `/api/ops/{ingest,guardrail,memory,eval,trace}` (operations)
+- `GET  /healthz`, `/api/ops/resources`, `/api/ops/stores`, `/api/ops/live/{ingest,guardrail,memory,eval,trace}` (operations)
 
 ## Contributing
 
@@ -231,9 +235,9 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 ## 주요 기능
 
-- **의미 검색 (A)** — 한국어 자연어 쿼리를 OpenSearch BM25(Nori) + Cohere KNN 하이브리드로 처리하고 RRF로 융합한 뒤 `cohere.rerank-v3`으로 재정렬해 1-hop 지식그래프 부분그래프와 함께 시각화합니다.
-- **대화형 마케터 에이전트 (B)** — Bedrock Converse 다회차 + AgentCore Memory short/long-term 회상 + 10개 도구 정의를 SSE로 스트리밍하며 실시간 도구 호출 패널을 보여줍니다.
-- **MD 인사이트 (C)** — Sonnet 5.5 토큰 스트리밍 한국어 요약 + AgentCore Code Interpreter가 NanumGothic 한글 폰트로 matplotlib PNG 차트를 렌더링합니다.
+- **의미 검색 (A)** — 한국어 자연어 쿼리를 OpenSearch BM25(Nori) + Cohere KNN 하이브리드로 처리하고 RRF로 융합해 1-hop 지식그래프 부분그래프와 함께 시각화합니다. Cohere reranker는 설정했을 때만 실행하며, 이 배포에는 설정이 없어 RRF 순서를 그대로 씁니다.
+- **대화형 마케터 에이전트 (B)** — Bedrock Converse 다회차 + 10개 도구 정의를 SSE로 스트리밍하며 실시간 도구 호출 패널을 보여줍니다. AgentCore Memory 회상은 코드에 연결되어 있고 메모리를 프로비저닝하기 전까지 꺼져 있습니다.
+- **MD 인사이트 (C)** — Sonnet 5.5 토큰 스트리밍 한국어 요약 + NanumGothic 한글 폰트의 matplotlib PNG 차트를 API 컨테이너에서 렌더링합니다. 이 배포에는 AgentCore Code Interpreter가 연결되어 있지 않습니다.
 - **페르소나 매칭 (D)** — 5개 부서 페르소나(마케팅·고객전략·데이터·AI·CRM·회원사업·리테일영업)를 대상으로 그래프 워크 + 가중 KPI 스코어링.
 - **고객 클러스터링 (E)** — sklearn KMeans 6개 클러스터 + LLM 기반 클러스터 라벨링, Cluster 노드로 결과 write-back.
 - **룩어라이크 확장 (F)** — Cohere embed-v4 시드 + OpenSearch KNN 상위 X% 유사도 확장.
@@ -324,13 +328,17 @@ open https://drgcjkihqi37f.cloudfront.net
 | `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` | 리랭커 cross-region inference profile | 환경별 설정 |
 | `BEDROCK_EMBED_MODEL_ID` | 임베딩 모델 | `global.cohere.embed-v4:0` |
 | `AGENTCORE_MEMORY_ID` | AgentCore Memory store ID | CDK output에서 자동 해석 |
-| `COGNITO_USER_POOL_ID` | SSO용 Cognito 사용자 풀 | CDK output에서 자동 해석 |
-| `ORIGIN_AUTH_SECRET_ARN` | CloudFront ↔ ALB 공유 비밀 ARN | CDK output에서 자동 해석 |
+| `COGNITO_USER_POOL_ID` | API가 ID 토큰을 받아들이는 Cognito 사용자 풀. CDK가 synth 시점에 읽어 엣지 함수에 고정하고 API 태스크에 설정한다. 비어 있으면 공개 데모 모드다 (ADR-0017) | (빈 값) |
+| `COGNITO_CLIENT_ID` | 그 사용자 풀의 앱 클라이언트 (토큰 audience) | (빈 값) |
+| `COGNITO_DOMAIN` | Hosted UI 호스트. `https://` 없이 적는다. 없으면 로그인 route가 503을 반환한다 | (빈 값) |
+| `APP_BASE_URL` | OAuth redirect와 로그아웃 주소에 쓰는 사이트 기본 URL | `https://gcc.whchoi.net` |
+| `DEMO_PUBLIC_MODE` | `true`면 모든 요청을 데모 사용자로 통과시킨다. dev stage가 설정하고 `-c stage=prod`에서는 만들지 않는다 (ADR-0015) | `false` |
+| `GCC_RESOURCE_PREFIX` | 이 배포의 자원 이름 prefix. 운영 화면이 여기서 자원 이름을 만든다 (ADR-0025) | `ontology-gcc-dev` |
+| `GCC_CLOUDFRONT_DISTRIBUTION_ID` | 상태 화면이 읽을 배포 ID. 비어 있으면 SSM parameter `/<prefix>/edge/distribution-id`를 읽는다 | (빈 값) |
 | `RAW_DOCS_BUCKET` | KB 원본 문서 S3 버킷 | `ontology-gcc-dev-raw-docs-<account>` |
 | `UPLOADS_BUCKET` | 사용자 업로드 S3 버킷 | `ontology-gcc-dev-uploads-<account>` |
 | `SYNTHETIC_DATA_BUCKET` | 로더 동기화용 S3 버킷 | `ontology-gcc-dev-synthetic-data-<account>` |
 | `ONTOLOGY_ENV` | 환경 이름 | `dev` |
-| `PUBLIC_DOMAIN` | CloudFront 배포 도메인 | CDK output에서 자동 해석 |
 
 ## 프로젝트 구조
 
@@ -399,7 +407,7 @@ python3 scripts/eval_wow_queries.py
 - `POST /api/weather/correlate` (시나리오 N — 날씨 × 연료, KMA 1275일 × 17 시도)
 - `GET  /api/objects/{type}` 및 `/api/objects/{type}/{id}` (25 클래스 객체 탐색)
 - `GET  /api/ontology/{schema,standards,validation}` 및 `/api/personas`
-- `GET  /healthz`, `/api/ops/resources`, `/api/ops/{ingest,guardrail,memory,eval,trace}` (운영)
+- `GET  /healthz`, `/api/ops/resources`, `/api/ops/stores`, `/api/ops/live/{ingest,guardrail,memory,eval,trace}` (운영)
 
 ## 기여 방법
 

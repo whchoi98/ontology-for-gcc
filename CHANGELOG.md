@@ -5,9 +5,69 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-15
+
+Applies to this repo what the sister demo `ontology-for-mfg` received on 2026-12-14 and 12-15: an architecture page, a data-store page, a status page that shows only what it read, and the fixes found while comparing the two. Not deployed: the images are not rebuilt, and the IAM grants, the distribution-id parameter and the edge function need a `cdk deploy` of the compute and edge stacks (ADR-0025).
+
+### Added
+- **`/ops/architecture` — the deployment and how a request is handled**: 17 components, 19 connections and six flows (request path, login, conversational agent, hybrid search, scenario stream, data load) drawn from `web/lib/architecture-flow.ts`. A flow plays step by step or is stepped with the arrow keys; a component opens its role, where it is defined and the flows that pass through it. Node values (task counts, cluster state, document count, model ids) are read from `/api/ops/resources`.
+- **`/ops/architecture` — 배포 구성과 요청 처리 순서**: 구성 요소 17개, 연결 19개, 흐름 6개(요청 경로, 로그인, 대화형 에이전트, 하이브리드 검색, 시나리오 스트림, 데이터 적재)를 `web/lib/architecture-flow.ts`에서 읽어 표시한다. 흐름은 단계별로 재생하거나 화살표 키로 넘기고, 구성 요소를 누르면 하는 일, 정의한 파일, 지나가는 흐름이 열린다. 노드의 값(태스크 수, 클러스터 상태, 문서 수, 모델 ID)은 `/api/ops/resources`에서 읽는다.
+- **`/ops/stores` and `GET /api/ops/stores` — what the stores hold**: node count and one sample id per class, relationship counts by type with the types the load rules do not declare, and for the search index the document count by kind, the vector field's dimension and method, and sample documents.
+- **`/ops/stores`와 `GET /api/ops/stores` — 저장소에 들어 있는 내용**: 클래스별 노드 수와 예시 id 하나, 관계 유형별 수와 적재 규칙에 없는 유형, 검색 인덱스의 종류별 문서 수, 벡터 필드의 차원과 색인 방식, 예시 문서를 표시한다.
+- **`/meta` gains 「클래스와 속성」 and 「관계」 tabs**: `GET /api/ontology/schema` now carries, per property, its type, allowed values, whether it is required, its default and whether the loader writes it to the node, and per class whether it is in the loader's list; relationship types list the class pairs they join.
+- **`/meta`에 「클래스와 속성」, 「관계」 탭 추가**: `GET /api/ontology/schema`가 속성마다 타입, 허용 값, 필수 여부, 기본값, 로더가 노드에 쓰는지를 반환하고, 클래스마다 로더 적재 목록에 있는지를 반환한다. 관계 유형은 잇는 클래스 쌍을 나열한다.
+- **Web unit tests** (`web/__tests__/`, vitest): geometry, copy and state rules of the architecture map, and the page's interactions in jsdom. CI runs them in the `tsc-check` job.
+- **웹 단위 테스트** (`web/__tests__/`, vitest): 아키텍처 지도의 배치, 문구, 상태 규칙과 화면 동작(jsdom)을 확인한다. CI의 `tsc-check` 잡이 실행한다.
+- **`tests/infra/test_status_read_grants.py`**: every AWS call of the status page has a grant in the CDK source and no grant outlives its read; the resource prefix, the distribution-id parameter and the Cognito callback path are the same on both sides. `tests/api/test_web_contract.py` now also covers the ops response types, the failure reasons and the values written on the architecture map.
+- **`tests/infra/test_status_read_grants.py`**: 상태 화면의 AWS 호출마다 CDK에 권한이 있고 쓰지 않는 권한이 남지 않았는지, 자원 prefix와 배포 ID parameter와 Cognito 콜백 경로가 양쪽에서 같은지 확인한다. `tests/api/test_web_contract.py`는 운영 응답 타입, 실패 이유, 아키텍처 지도에 적힌 값도 대조한다.
+
+### Changed
+- **`GET /api/ops/resources` shows only what it read** (ADR-0025): one read per resource, in parallel under a 12s deadline, kept 30s per task. Each group (compute, graph, search, edge, auth, storage) answers on its own; a failed read carries one of `access_denied`, `not_configured`, `not_found`, `unreachable`, `error` and empty fields, never a zero. The response holds names and states only: no ARN, endpoint, account id or pool id, and buckets are named by role.
+- **`GET /api/ops/resources`는 읽은 값만 표시** (ADR-0025): 자원 하나에 읽기 한 번, 병렬 실행에 전체 12초 제한, 태스크마다 30초 보관. 그룹(컴퓨트, 그래프, 검색, 엣지, 인증, 스토리지)이 각자 응답하고, 실패한 읽기는 `access_denied`, `not_configured`, `not_found`, `unreachable`, `error` 중 하나와 빈 필드를 반환하며 0으로 바꾸지 않는다. 응답에는 이름과 상태만 있다. ARN, endpoint, 계정 ID, 사용자 풀 ID가 없고 버킷은 역할 이름으로 표시한다.
+- **`/healthz` answers 503 when a router failed to import**, with the names in `failed_routers`. A task with missing routes no longer passes the load balancer's health check.
+- **router import가 실패하면 `/healthz`가 503을 반환**하고 `failed_routers`에 이름을 적는다. route가 빠진 태스크는 로드 밸런서 health check를 통과하지 못한다.
+- **The 13 scenario streams run on the threadpool**: their generators are synchronous and `stream_phases` iterates them off the event loop, as chat already did. Neptune queries reuse one HTTP session per worker thread, and boto3 clients are created under a lock.
+- **시나리오 스트림 13개를 threadpool에서 실행**: generator가 동기 함수이고 `stream_phases`가 챗과 같은 방식으로 이벤트 루프 밖에서 실행한다. Neptune 질의는 worker thread마다 HTTP 세션 하나를 재사용하고, boto3 클라이언트는 lock을 잡고 만든다.
+- **Authentication has no default user pool**: outside demo mode, without `COGNITO_USER_POOL_ID` and `COGNITO_CLIENT_ID` the middleware answers 503 and the login routes answer 503. `/api/auth/login` issues an OAuth `state` that `/api/auth/callback` verifies; `/api/auth/whoami` adds `mode` and `login`, and the sidebar offers a login button only when a login page exists.
+- **인증에 기본 사용자 풀이 없음**: 데모 모드가 아니고 `COGNITO_USER_POOL_ID`와 `COGNITO_CLIENT_ID`가 없으면 미들웨어와 로그인 route가 503을 반환한다. `/api/auth/login`이 OAuth `state`를 발급하고 `/api/auth/callback`이 확인한다. `/api/auth/whoami`에 `mode`와 `login`이 추가되었고, 사이드바는 로그인 페이지가 있을 때만 로그인 버튼을 표시한다.
+- **AgentCore Memory and the sandbox say what state they are in**: a placeholder memory id counts as unset, and a configured memory that fails is logged once and turned off for the process. The Code Interpreter is not connected in this deployment, so charts and clusters are computed in the API container and the ops pages say so.
+- **AgentCore Memory와 샌드박스가 자기 상태를 표시**: placeholder 메모리 ID는 설정하지 않은 것으로 처리하고, 설정된 메모리가 실패하면 한 번 기록한 뒤 그 프로세스에서 끈다. Code Interpreter는 이 배포에 연결되어 있지 않아 차트와 클러스터링을 API 컨테이너에서 계산하고, 운영 화면이 이를 표시한다.
+- `rerank()` returns the input order without a call when no reranker is configured.
+- reranker 설정이 없으면 `rerank()`가 호출 없이 입력 순서를 반환한다.
+
+### Removed
+- **`GET /api/ops/{area}`**: it returned numbers written in the source (row counts, guardrail blocks, memory sessions, eval results) as if they were records. The ops pages read `/api/ops/live/*` only.
+- **`GET /api/ops/{area}`**: 소스에 적힌 숫자(적재 건수, 가드레일 차단 수, 메모리 세션, 평가 결과)를 기록처럼 반환했다. 운영 화면은 `/api/ops/live/*`만 읽는다.
+
+### Fixed
+- **Lambda@Edge sent signed-out requests to `/auth/login`**, a path the ALB routes to the web service. It now redirects to `/api/auth/login` and lets `/api/auth/*` and `/healthz` through. The Cognito app client's callback URL is `/api/auth/callback` and its logout URLs end with `/`, as the API sends them; the function reads the JWKS region from the pool id.
+- **Lambda@Edge가 로그인하지 않은 요청을 `/auth/login`으로 보내던 문제**: ALB가 web 서비스로 보내는 경로였다. `/api/auth/login`으로 보내고 `/api/auth/*`와 `/healthz`를 통과시킨다. Cognito 앱 클라이언트의 콜백 주소는 `/api/auth/callback`이고 로그아웃 주소는 API가 보내는 대로 `/`로 끝난다. 함수는 JWKS의 region을 사용자 풀 ID에서 읽는다.
+- A failed embedding or search call put the exception message (endpoint, ARN) in the response note; only the exception type is kept.
+- 임베딩이나 검색 호출이 실패하면 예외 메시지(endpoint, ARN)가 응답 note에 들어가던 문제. 예외 타입만 남긴다.
+
+### Security
+- **Containers run as an unprivileged user**: the API image as uid 10001 with its bytecode compiled at build time, the web image as `node`.
+- **컨테이너를 권한 없는 사용자로 실행**: API 이미지는 uid 10001이고 bytecode를 빌드 시점에 컴파일한다. web 이미지는 `node` 사용자다.
+- **The status page no longer lists distributions or user pools**: `ListDistributions` returns every distribution of the account with its origin headers. The API reads its own distribution by id (`GetDistribution`) and its own pool by id.
+- **상태 화면이 배포와 사용자 풀을 목록으로 조회하지 않음**: `ListDistributions`는 계정의 모든 배포를 origin header와 함께 반환한다. API는 자기 배포와 자기 사용자 풀을 ID로만 읽는다.
+- A rejected token answers `invalid token` without the reason; the reason stays in the log.
+- 거부된 토큰의 응답은 이유 없이 `invalid token`이다. 이유는 로그에만 남긴다.
+
+### Infrastructure
+- **Status-read grants on the API task role** (ADR-0025): ComputeStack grants `ecs:DescribeServices` on the two services, `rds:DescribeDBClusters` / `rds:DescribeDBInstances` on the Neptune cluster and its instances, `aoss:BatchGetCollection` conditioned on the collection name, and `cloudwatch:GetMetricData`. EdgeStack grants `cloudfront:GetDistribution`, `cognito-idp:DescribeUserPool` and `ssm:GetParameter` on its own resources and writes the distribution id to `/ontology-gcc-dev/edge/distribution-id`.
+- **API 태스크 role의 상태 읽기 권한** (ADR-0025): ComputeStack이 서비스 두 개의 `ecs:DescribeServices`, Neptune 클러스터와 인스턴스의 `rds:DescribeDBClusters` / `rds:DescribeDBInstances`, 컬렉션 이름을 조건으로 한 `aoss:BatchGetCollection`, `cloudwatch:GetMetricData`를 준다. EdgeStack이 자기 자원의 `cloudfront:GetDistribution`, `cognito-idp:DescribeUserPool`, `ssm:GetParameter`를 주고 배포 ID를 `/ontology-gcc-dev/edge/distribution-id`에 기록한다.
+- **ECS deployment circuit breaker with rollback** on both services; the API task gets `GCC_RESOURCE_PREFIX`, and `COGNITO_USER_POOL_ID` / `COGNITO_CLIENT_ID` / `COGNITO_DOMAIN` when they are set at synth time.
+- 두 서비스에 **rollback하는 ECS deployment circuit breaker**를 설정했다. API 태스크에 `GCC_RESOURCE_PREFIX`를 설정하고, `COGNITO_USER_POOL_ID` / `COGNITO_CLIENT_ID` / `COGNITO_DOMAIN`은 synth 시점의 환경에 있을 때 설정한다.
+- CI installs the web workspace with `npm ci --legacy-peer-deps` (the lock file has an eslint peer conflict that plain `npm ci` rejects) and runs vitest. The network and data stack snapshots were stale against the committed source and are updated with the compute and edge ones.
+- CI가 web 워크스페이스를 `npm ci --legacy-peer-deps`로 설치하고(lock 파일의 eslint peer 충돌을 `npm ci`가 거부한다) vitest를 실행한다. network와 data 스택 스냅샷이 커밋된 소스와 달라져 있어 compute, edge와 함께 갱신했다.
+
+### Documentation
+- ADR-0025 (ops read rules and the architecture map); `SECURITY.md`, `docs/api-reference.md`, README env tables, `.env.example`, Runbooks 01 and 02, and the root, `api/`, `web/`, `infra-cdk/` and `tests/` CLAUDE.md follow the changes above.
+- ADR-0025(운영 화면의 읽기 규칙과 아키텍처 지도). `SECURITY.md`, `docs/api-reference.md`, README env 표, `.env.example`, Runbook 01과 02, 루트와 `api/`, `web/`, `infra-cdk/`, `tests/`의 CLAUDE.md를 위 변경에 맞췄다.
+
 ## [Unreleased] — 2026-12-13
 
-Applies to this repo what the sister demo `ontology-for-mfg` received on the same day: the Claude Sonnet 5.5 migration, a web UI rebuilt on one token system, and usability fixes found on the way. Not deployed yet — the API and web images must be rebuilt and the compute stack deployed.
+Applies to this repo what the sister demo `ontology-for-mfg` received on the same day: the Claude Sonnet 5.5 migration, a web UI rebuilt on one token system, and usability fixes found on the way. The API and web images were deployed as `ui-unslop-177474a`; the compute stack was not deployed.
 
 ### Changed
 - **Chat and summaries run on Claude Sonnet 5.5** (ADR-0023): `BEDROCK_CHAT_MODEL_ID` default is `global.anthropic.claude-sonnet-5-5`; new `GCC_SONNET_EFFORT` (default `low`) sets thinking depth. `api/services/bedrock.py` sends no sampling parameters, reads text with `text_of()` / `stream_text()`, and `StreamedMessage` replays reasoning blocks unchanged in the tool loop. Six call sites moved to the wrapper.

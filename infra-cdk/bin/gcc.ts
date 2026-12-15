@@ -72,6 +72,7 @@ new EdgeStack(app, `${projectPrefix}-edge`, {
   tags,
   crossRegionReferences: true,
   alb: compute.alb,
+  apiTaskRole: compute.apiTaskRole,
   domainName: app.node.tryGetContext('domain') as string | undefined,
 });
 

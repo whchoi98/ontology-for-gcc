@@ -31,7 +31,7 @@ function buildApp() {
     bedrockKbId: ai.kbId, bedrockGuardrailId: ai.guardrailId, agentCoreMemoryId: ai.memoryId });
   const edge = new EdgeStack(app, 't-edge', {
     env: { ...env, region: 'us-east-1' }, crossRegionReferences: true,
-    alb: compute.alb });
+    alb: compute.alb, apiTaskRole: compute.apiTaskRole });
   const obs = new ObservabilityStack(app, 't-obs', { env,
     apiServiceArn: compute.apiServiceArn, webServiceArn: compute.webServiceArn,
     neptuneClusterId: data.neptuneClusterId });

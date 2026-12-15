@@ -366,6 +366,10 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
             "Enable": false,
             "Rollback": false,
           },
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true,
+          },
           "MaximumPercent": 200,
           "MinimumHealthyPercent": 50,
         },
@@ -475,6 +479,10 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               {
                 "Name": "ONTOLOGY_ENV",
                 "Value": "dev",
+              },
+              {
+                "Name": "GCC_RESOURCE_PREFIX",
+                "Value": "ontology-gcc-dev",
               },
               {
                 "Name": "DEMO_PUBLIC_MODE",
@@ -742,6 +750,9 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
                 "DNSName",
               ],
             },
+            "/cdk/exports/t-edge/tcomputeapnortheast2RefTaskRole30FC0FBB32E38563": {
+              "Ref": "TaskRole30FC0FBB",
+            },
           },
           "region": "us-east-1",
         },
@@ -820,6 +831,44 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
               "Action": "aoss:APIAccessAll",
               "Effect": "Allow",
               "Resource": "arn:aws:aoss:ap-northeast-2:111122223333:collection/*",
+            },
+            {
+              "Action": "ecs:DescribeServices",
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:ecs:ap-northeast-2:111122223333:service/ontology-gcc-dev-cluster/ontology-gcc-dev-api",
+                "arn:aws:ecs:ap-northeast-2:111122223333:service/ontology-gcc-dev-cluster/ontology-gcc-dev-web",
+              ],
+              "Sid": "InfraStatusEcsServices",
+            },
+            {
+              "Action": [
+                "rds:DescribeDBClusters",
+                "rds:DescribeDBInstances",
+              ],
+              "Effect": "Allow",
+              "Resource": [
+                "arn:aws:rds:ap-northeast-2:111122223333:cluster:ontology-gcc-dev-neptune",
+                "arn:aws:rds:ap-northeast-2:111122223333:db:ontology-gcc-dev-neptune-*",
+              ],
+              "Sid": "InfraStatusNeptune",
+            },
+            {
+              "Action": "aoss:BatchGetCollection",
+              "Condition": {
+                "StringEquals": {
+                  "aoss:collection": "ontology-gcc-dev",
+                },
+              },
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "InfraStatusSearchCollection",
+            },
+            {
+              "Action": "cloudwatch:GetMetricData",
+              "Effect": "Allow",
+              "Resource": "*",
+              "Sid": "InfraStatusMetrics",
             },
             {
               "Action": [
@@ -950,6 +999,10 @@ exports[`GCC stacks snapshot compute stack matches snapshot 1`] = `
             "AlarmNames": [],
             "Enable": false,
             "Rollback": false,
+          },
+          "DeploymentCircuitBreaker": {
+            "Enable": true,
+            "Rollback": true,
           },
           "MaximumPercent": 200,
           "MinimumHealthyPercent": 50,
@@ -1407,7 +1460,7 @@ exports[`GCC stacks snapshot data stack matches snapshot 1`] = `
         "DBClusterIdentifier": {
           "Ref": "NeptuneCluster",
         },
-        "DBInstanceClass": "db.t4g.medium",
+        "DBInstanceClass": "db.r7g.2xlarge",
         "DBInstanceIdentifier": "ontology-gcc-dev-neptune-1",
       },
       "Type": "AWS::Neptune::DBInstance",
@@ -1575,6 +1628,73 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
     },
   },
   "Resources": {
+    "ApiInfraStatusPolicy124EC597": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "cloudfront:GetDistribution",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":cloudfront::111122223333:distribution/",
+                    {
+                      "Ref": "DistB3B78991",
+                    },
+                  ],
+                ],
+              },
+            },
+            {
+              "Action": "cognito-idp:DescribeUserPool",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "UserPool6BA7E5F2",
+                  "Arn",
+                ],
+              },
+            },
+            {
+              "Action": "ssm:GetParameter",
+              "Effect": "Allow",
+              "Resource": {
+                "Fn::Join": [
+                  "",
+                  [
+                    "arn:",
+                    {
+                      "Ref": "AWS::Partition",
+                    },
+                    ":ssm:us-east-1:111122223333:parameter",
+                    {
+                      "Ref": "DistributionIdParam86E45413",
+                    },
+                  ],
+                ],
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "ApiInfraStatusPolicy124EC597",
+        "Roles": [
+          {
+            "Fn::GetAtt": [
+              "ExportsReader8B249524",
+              "/cdk/exports/t-edge/tcomputeapnortheast2RefTaskRole30FC0FBB32E38563",
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
     "AuthEdgeFn45E37D35": {
       "DependsOn": [
         "AuthEdgeFnServiceRoleE137E433",
@@ -1582,7 +1702,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       "Properties": {
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-111122223333-us-east-1",
-          "S3Key": "e2c108b732dc483874e51ef6f6115edad351f1adf3cbc256d167df71d0721d92.zip",
+          "S3Key": "37bd82154c420543e69b51dee12be27ff7222bde1be29d9a01d10355f2462d6c.zip",
         },
         "Handler": "index.handler",
         "Role": {
@@ -1595,7 +1715,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       },
       "Type": "AWS::Lambda::Function",
     },
-    "AuthEdgeFnCurrentVersion8E5C4AC2f5c63cbd2ab5b25e26269ced41098596": {
+    "AuthEdgeFnCurrentVersion8E5C4AC2e8afd3ddd7a8317d0f06935a21bf0eb9": {
       "Metadata": {
         "aws:cdk:do-not-refactor": true,
       },
@@ -1737,7 +1857,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
               {
                 "EventType": "viewer-request",
                 "LambdaFunctionARN": {
-                  "Ref": "AuthEdgeFnCurrentVersion8E5C4AC2f5c63cbd2ab5b25e26269ced41098596",
+                  "Ref": "AuthEdgeFnCurrentVersion8E5C4AC2e8afd3ddd7a8317d0f06935a21bf0eb9",
                 },
               },
             ],
@@ -1777,12 +1897,24 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
       },
       "Type": "AWS::CloudFront::Distribution",
     },
+    "DistributionIdParam86E45413": {
+      "Properties": {
+        "Description": "CloudFront distribution id, read by the API infra status page",
+        "Name": "/ontology-gcc-dev/edge/distribution-id",
+        "Type": "String",
+        "Value": {
+          "Ref": "DistB3B78991",
+        },
+      },
+      "Type": "AWS::SSM::Parameter",
+    },
     "ExportsReader8B249524": {
       "DeletionPolicy": "Delete",
       "Properties": {
         "ReaderProps": {
           "imports": {
             "/cdk/exports/t-edge/tcomputeapnortheast2FnGetAttAlb16C2F182DNSNameFBF8C5A6": "{{resolve:ssm:/cdk/exports/t-edge/tcomputeapnortheast2FnGetAttAlb16C2F182DNSNameFBF8C5A6}}",
+            "/cdk/exports/t-edge/tcomputeapnortheast2RefTaskRole30FC0FBB32E38563": "{{resolve:ssm:/cdk/exports/t-edge/tcomputeapnortheast2RefTaskRole30FC0FBB32E38563}}",
           },
           "prefix": "t-edge",
           "region": "us-east-1",
@@ -1866,7 +1998,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
                     "DomainName",
                   ],
                 },
-                "/auth/callback",
+                "/api/auth/callback",
               ],
             ],
           },
@@ -1888,6 +2020,7 @@ exports[`GCC stacks snapshot edge stack matches snapshot 1`] = `
                     "DomainName",
                   ],
                 },
+                "/",
               ],
             ],
           },
@@ -1968,6 +2101,14 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
         ],
       },
     },
+    "GccAlbSgId": {
+      "Value": {
+        "Fn::GetAtt": [
+          "AlbSg1155C1BE",
+          "GroupId",
+        ],
+      },
+    },
     "GccAppSgId": {
       "Value": {
         "Fn::GetAtt": [
@@ -1995,7 +2136,7 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
   "Resources": {
     "AlbSg1155C1BE": {
       "Properties": {
-        "GroupDescription": "GCC ALB - ingress from CloudFront prefix list only",
+        "GroupDescription": "GCC ALB - ingress only from CloudFront managed prefix list",
         "GroupName": "gcc-alb-sg",
         "SecurityGroupEgress": [
           {
@@ -2008,9 +2149,9 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
       },
       "Type": "AWS::EC2::SecurityGroup",
     },
-    "AlbSgfromplxxxxxxxx8039F4074C": {
+    "AlbSgfrompl22a6434b8000B49EB9": {
       "Properties": {
-        "Description": "CloudFront origins",
+        "Description": "CloudFront origin-facing prefix list (HTTP)",
         "FromPort": 80,
         "GroupId": {
           "Fn::GetAtt": [
@@ -2019,14 +2160,14 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
           ],
         },
         "IpProtocol": "tcp",
-        "SourcePrefixListId": "pl-xxxxxxxx",
+        "SourcePrefixListId": "pl-22a6434b",
         "ToPort": 80,
       },
       "Type": "AWS::EC2::SecurityGroupIngress",
     },
     "AppSg898BCA4E": {
       "Properties": {
-        "GroupDescription": "GCC ECS tasks (api+web)",
+        "GroupDescription": "GCC ECS tasks (api+web) - ingress from gcc-alb-sg only",
         "GroupName": "gcc-app-sg",
         "SecurityGroupEgress": [
           {
@@ -2041,7 +2182,7 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
     },
     "AppSgfromtnetworkAlbSgCE10065930005183B6E5": {
       "Properties": {
-        "Description": "ALB to web",
+        "Description": "GCC ALB to web",
         "FromPort": 3000,
         "GroupId": {
           "Fn::GetAtt": [
@@ -2062,7 +2203,7 @@ exports[`GCC stacks snapshot network stack matches snapshot 1`] = `
     },
     "AppSgfromtnetworkAlbSgCE1006598000F1515CAB": {
       "Properties": {
-        "Description": "ALB to api",
+        "Description": "GCC ALB to api",
         "FromPort": 8000,
         "GroupId": {
           "Fn::GetAtt": [

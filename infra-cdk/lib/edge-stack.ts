@@ -4,15 +4,19 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as acm from 'aws-cdk-lib/aws-certificatemanager';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
+import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { Construct } from 'constructs';
-import { ORIGIN_VERIFY_HEADER, originVerifySecretValue } from './compute-stack';
+import { ORIGIN_VERIFY_HEADER, RESOURCE_PREFIX, originVerifySecretValue } from './compute-stack';
 
 export interface EdgeStackProps extends cdk.StackProps {
   alb: elbv2.IApplicationLoadBalancer;
+  /** API 태스크의 role (ComputeStack). 이 스택의 배포와 사용자 풀을 읽는 권한을 붙인다. */
+  apiTaskRole: iam.IRole;
   domainName?: string;  // optional — first deploy without
   /** Origin verify 시크릿 이름. 이 스택 리전 (us-east-1) 에서 resolve. 미지정 시 context → 기본값. */
   originVerifySecretName?: string;
@@ -44,7 +48,11 @@ export class EdgeStack extends cdk.Stack {
     // write → fromAsset 으로 deploy. 첫 deploy 는 ID empty (DEMO 모드 의존),
     // user pool 생성 후 .env 채우고 재배포 시 정상 인증.
     const userPoolId = process.env.COGNITO_USER_POOL_ID || '';
-    const cognitoRegion = process.env.AWS_REGION || 'ap-northeast-2';
+    // 사용자 풀 ID 는 `<region>_<id>` 다. JWKS 주소의 region 은 풀이 있는 region 이어야 하므로
+    // ID 에서 읽는다. ID 가 없으면 함수가 검증하지 않으므로 이 값은 쓰이지 않는다.
+    const cognitoRegion = userPoolId.includes('_')
+      ? userPoolId.split('_')[0]
+      : (process.env.AWS_REGION || 'ap-northeast-2');
 
     const lambdaSrc = fs.readFileSync(
       path.join(__dirname, '..', 'lambda-edge-auth', 'index.js'),
@@ -120,21 +128,49 @@ export class EdgeStack extends cdk.Stack {
       authFlows: { userPassword: true },
       oAuth: {
         flows: { authorizationCodeGrant: true },
+        // API 의 route 와 글자 그대로 같아야 한다 (api/routers/auth.py): ALB 는 `/api/*` 만
+        // api 서비스로 보내므로 콜백은 `/api/auth/callback` 이고, 로그아웃 뒤 돌아갈 주소는
+        // `/` 로 끝난다.
         callbackUrls: [
-          `${cfDomain}/auth/callback`,
-          ...(customDomain ? [`${customDomain}/auth/callback`] : []),
+          `${cfDomain}/api/auth/callback`,
+          ...(customDomain ? [`${customDomain}/api/auth/callback`] : []),
         ],
         logoutUrls: [
-          cfDomain,
-          ...(customDomain ? [customDomain] : []),
+          `${cfDomain}/`,
+          ...(customDomain ? [`${customDomain}/`] : []),
         ],
         scopes: [cognito.OAuthScope.EMAIL, cognito.OAuthScope.OPENID],
       },
     });
 
-    // Lambda@Edge auth function — placeholder edge function;
-    // retail의 lambda-edge-auth/는 Phase 1에선 stub 함수만 배포해 200 OK 가능하게.
-    // 실제 JWT 검증은 retail 패턴 그대로 가져오되 Plan 5 polish에서 보강.
+    // ── 운영 화면의 상태 읽기 (GET /api/ops/resources) ────────────────
+    // API 가 이 배포와 이 사용자 풀을 읽는다. 권한은 자원 옆인 여기서 준다: role 은
+    // ComputeStack 의 것이지만 그 스택은 다른 region 에서 먼저 만들어져 이 자원들의 ARN 을
+    // 알 수 없다. 배포 ID 는 parameter 로 남기고 API 가 그 값을 읽는다. @see ADR-0025
+    const distributionIdParam = new ssm.StringParameter(this, 'DistributionIdParam', {
+      parameterName: `/${RESOURCE_PREFIX}/edge/distribution-id`,
+      stringValue: this.distribution.distributionId,
+      description: 'CloudFront distribution id, read by the API infra status page',
+    });
+    new iam.Policy(this, 'ApiInfraStatusPolicy', {
+      roles: [iam.Role.fromRoleName(this, 'ApiTaskRole', props.apiTaskRole.roleName)],
+      statements: [
+        // 이 배포 하나의 GetDistribution 만 준다. ListDistributions 는 계정의 모든 배포를
+        // origin header 와 함께 돌려주므로 다른 프로젝트의 X-Origin-Verify 값이 따라온다.
+        new iam.PolicyStatement({
+          actions: ['cloudfront:GetDistribution'],
+          resources: [this.distribution.distributionArn],
+        }),
+        new iam.PolicyStatement({
+          actions: ['cognito-idp:DescribeUserPool'],
+          resources: [this.userPool.userPoolArn],
+        }),
+        new iam.PolicyStatement({
+          actions: ['ssm:GetParameter'],
+          resources: [distributionIdParam.parameterArn],
+        }),
+      ],
+    });
 
     new cdk.CfnOutput(this, 'CloudFrontDomainName', { value: this.distribution.distributionDomainName });
     new cdk.CfnOutput(this, 'UserPoolId', { value: this.userPool.userPoolId });

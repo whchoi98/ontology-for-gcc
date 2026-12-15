@@ -2,9 +2,12 @@
 // with JWKS TTL caching. No external dependencies — uses Node 20 crypto module.
 //
 // Behavior:
-//   - /auth/* and /healthz: pass-through (public)
+//   - /api/auth/* and /healthz: pass-through (public)
 //   - everything else: requires gcc_id_token cookie containing a valid JWT
-//   - on miss/expired/invalid: 302 → /auth/login (handled by API)
+//   - on miss/expired/invalid: 302 to /api/auth/login (handled by the API)
+//
+// The auth routes live under /api/auth: the ALB sends only /api/* and /healthz
+// to the API, so a redirect to /auth/login would reach the web service and 404.
 //
 // Note: Lambda@Edge doesn't support process.env at runtime, so USER_POOL_ID
 // and COGNITO_REGION are filled in by CDK at synth time via simple replace.
@@ -16,6 +19,8 @@ const crypto = require('crypto');
 const COGNITO_REGION = process.env.COGNITO_REGION || 'ap-northeast-2';
 const USER_POOL_ID = process.env.USER_POOL_ID || '';
 const COOKIE_NAME = 'gcc_id_token';
+const LOGIN_PATH = '/api/auth/login';
+const AUTH_PREFIX = '/api/auth/';
 
 let _jwks = null;
 let _jwks_at = 0;
@@ -41,7 +46,7 @@ function unauthorized() {
   return {
     status: '302',
     statusDescription: 'Found',
-    headers: { location: [{ key: 'Location', value: '/auth/login' }] },
+    headers: { location: [{ key: 'Location', value: LOGIN_PATH }] },
   };
 }
 
@@ -62,7 +67,7 @@ exports.handler = async (event) => {
   if (!USER_POOL_ID) return req;
 
   // Public paths bypass auth.
-  if (req.uri.startsWith('/auth/') || req.uri === '/healthz') return req;
+  if (req.uri.startsWith(AUTH_PREFIX) || req.uri === '/healthz') return req;
 
   const cookieStr = (req.headers.cookie || []).map((h) => h.value).join('; ');
   const m = cookieStr.match(new RegExp(COOKIE_NAME + '=([^;]+)'));

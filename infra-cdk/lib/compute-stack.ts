@@ -18,6 +18,12 @@ export const ORIGIN_VERIFY_HEADER = 'X-Origin-Verify';
 export const DEFAULT_ORIGIN_VERIFY_SECRET_NAME = 'ontology-gcc/dev/cloudfront-origin-verify';
 
 /**
+ * 이 배포의 자원 이름 prefix. API 는 이 값(GCC_RESOURCE_PREFIX)에서 ECS 클러스터와 서비스,
+ * Neptune 클러스터, 검색 컬렉션의 이름을 만든다 (api/services/infra_status.py).
+ */
+export const RESOURCE_PREFIX = 'ontology-gcc-dev';
+
+/**
  * Origin verify 시크릿 값을 CloudFormation dynamic reference 로 반환한다.
  * 스택마다 *자기 리전* 에서 이름으로 따로 resolve 한다. cross-stack export 로 넘기지
  * 않으므로 값이 SSM 파라미터·Output 에 평문으로 남지 않는다.
@@ -52,6 +58,8 @@ export interface ComputeStackProps extends cdk.StackProps {
 
 export class ComputeStack extends cdk.Stack {
   public readonly alb: elbv2.ApplicationLoadBalancer;
+  /** API 태스크의 role. EdgeStack 이 CloudFront 와 Cognito 읽기 권한을 여기에 붙인다. */
+  public readonly apiTaskRole: iam.IRole;
   public readonly originAuthSecretArn: string;
   public readonly apiServiceArn: string;
   public readonly webServiceArn: string;
@@ -82,6 +90,7 @@ export class ComputeStack extends cdk.Stack {
     const taskRole = new iam.Role(this, 'TaskRole', {
       assumedBy: new iam.ServicePrincipal('ecs-tasks.amazonaws.com'),
     });
+    this.apiTaskRole = taskRole;
 
     // ── IAM scope-down (ADR-0015 — Kiro high-severity fix) ──
     // 이전: NeptuneFullAccess managed policy + bedrock/aoss '*' → container 침해 시
@@ -128,10 +137,53 @@ export class ComputeStack extends cdk.Stack {
       resources: [`arn:aws:aoss:${region}:${account}:collection/*`],
     }));
 
+    // ── 운영 화면의 상태 읽기 (GET /api/ops/resources, api/services/infra_status.py) ──
+    // 이 배포의 자원만 describe 한다. CloudFront 와 Cognito 읽기 권한은 그 자원을 만드는
+    // EdgeStack 이 준다. 서비스 ARN 은 서비스 construct 에서 가져오지 않고 직접 적는다:
+    // 참조하면 role 의 policy 가 그 role 을 쓰는 서비스에 의존한다. @see ADR-0025
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusEcsServices',
+      actions: ['ecs:DescribeServices'],
+      resources: ['api', 'web'].map((svc) =>
+        `arn:aws:ecs:${region}:${account}:service/${RESOURCE_PREFIX}-cluster/${RESOURCE_PREFIX}-${svc}`),
+    }));
+    // Neptune 의 관리 API 는 RDS 의 것이다. 클러스터와 인스턴스의 식별자는 DataStack 이 정한다.
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusNeptune',
+      actions: ['rds:DescribeDBClusters', 'rds:DescribeDBInstances'],
+      resources: [
+        `arn:aws:rds:${region}:${account}:cluster:${RESOURCE_PREFIX}-neptune`,
+        `arn:aws:rds:${region}:${account}:db:${RESOURCE_PREFIX}-neptune-*`,
+      ],
+    }));
+    // BatchGetCollection 은 resource type 이 없다. 컬렉션 이름이 condition key 다.
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusSearchCollection',
+      actions: ['aoss:BatchGetCollection'],
+      resources: ['*'],
+      conditions: { StringEquals: { 'aoss:collection': RESOURCE_PREFIX } },
+    }));
+    // GetMetricData 는 resource-level permission 이 없어 계정의 모든 metric 을 읽는 권한이다.
+    // 화면이 묻는 것은 Neptune 인스턴스의 메모리와 CPU, 버킷 세 개의 크기와 객체 수다.
+    taskRole.addToPolicy(new iam.PolicyStatement({
+      sid: 'InfraStatusMetrics',
+      actions: ['cloudwatch:GetMetricData'],
+      resources: ['*'],
+    }));
+
     props.rawDocsBucket.grantReadWrite(taskRole);
     props.uploadsBucket.grantReadWrite(taskRole);
     props.syntheticDataBucket.grantReadWrite(taskRole);
     originAuthSecret.grantRead(taskRole);
+
+    // 로그인 설정은 synth 시점의 환경에서 읽는다. EdgeStack 이 Lambda@Edge 에 설정하는 값과
+    // 같은 출처다 (ADR-0017). 값이 없으면 변수를 만들지 않는다: API 는 로그인 설정이 없다고
+    // 답하고(503) 화면은 로그인 버튼을 내지 않는다.
+    const cognitoEnv: Record<string, string> = {};
+    for (const key of ['COGNITO_USER_POOL_ID', 'COGNITO_CLIENT_ID', 'COGNITO_DOMAIN']) {
+      const value = process.env[key];
+      if (value) cognitoEnv[key] = value;
+    }
 
     // ── API task ──
     const apiTask = new ecs.FargateTaskDefinition(this, 'ApiTask', {
@@ -165,6 +217,8 @@ export class ComputeStack extends cdk.Stack {
         UPLOADS_BUCKET: props.uploadsBucket.bucketName,
         SYNTHETIC_DATA_BUCKET: props.syntheticDataBucket.bucketName,
         ONTOLOGY_ENV: stage,
+        GCC_RESOURCE_PREFIX: RESOURCE_PREFIX,
+        ...cognitoEnv,
         // DEMO_PUBLIC_MODE 가 production 으로 누수되면 모든 API 무인증 노출.
         // stage=prod 일 때 *환경변수 자체 생성 안 함* → fail-closed. ADR-0016.
         ...(stage === 'prod' ? {} : { DEMO_PUBLIC_MODE: 'true' }),
@@ -210,6 +264,14 @@ export class ComputeStack extends cdk.Stack {
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       assignPublicIp: false,
     });
+
+    // health check 를 통과하지 못하는 배포는 stack update 를 붙잡지 않고 이전 배포로 되돌린다.
+    // L1 에 직접 설정한다: L2 의 `circuitBreaker` prop 은 DeploymentController {Type: ECS} 도
+    // 함께 설정하고, CloudFormation 은 그 변경을 이름이 고정된 이 서비스들의 교체로 처리한다.
+    for (const service of [apiService, webService]) {
+      (service.node.defaultChild as ecs.CfnService).addPropertyOverride(
+        'DeploymentConfiguration.DeploymentCircuitBreaker', { Enable: true, Rollback: true });
+    }
 
     // ── Public ALB (Prefix List SG 로 CloudFront 만 ingress) ──
     this.alb = new elbv2.ApplicationLoadBalancer(this, 'Alb', {

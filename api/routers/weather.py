@@ -78,7 +78,7 @@ async def correlate_stream(req: CorrRequest) -> StreamingResponse:
       6. summary_streaming — 5섹션 인사이트 (delta)
       7. summary_done + result
     """
-    async def gen():
+    def gen():
         # ── 1. fetch_weather
         yield ('phase', {'name': 'querying_neptune',
                          'desc': f'KMA WeatherObservation 조회 ({req.sido_nm or "전국 17"})'})

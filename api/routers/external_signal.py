@@ -134,7 +134,7 @@ async def fuse_stream(req: FuseRequest) -> StreamingResponse:
        5. summary_streaming → Sonnet 5-section delta(channel=summary)
        6. summary_done + result(fused_rows, narrative, summary)
     """
-    async def gen():
+    def gen():
         # ── Phase 1-2: Neptune
         yield ('phase', {'name': 'querying_neptune', 'desc': '4 source 집계 중'})
         rows = _query_neptune(req.cust_id)

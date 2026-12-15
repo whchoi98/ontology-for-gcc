@@ -22,7 +22,6 @@ One turn, as SSE events (`{"type": ..., "data": {...}}`):
 """
 from __future__ import annotations
 import logging
-import os
 import time
 from typing import Optional
 
@@ -30,9 +29,10 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from api.config import settings
 from api.services.bedrock import converse_stream, ConverseRequest, StreamedMessage, stop_note
 from api.services.persona import system_prompt
-from api.services.agent import TOOL_SPECS, dispatch
+from api.services.agent import available_tool_specs, dispatch
 from api.services.agentcore import write_event
 from api.services.guardrails import check as guardrail_check
 from api.services.ops_metrics import push_guardrail
@@ -67,7 +67,8 @@ class ChatRequest(BaseModel):
 
 
 def _memory_id() -> str:
-    return os.environ.get('AGENTCORE_MEMORY_ID', '')
+    # '' for AiStack's placeholder id: `write_event` is then a no-op.
+    return settings.AGENTCORE_MEMORY_ID
 
 
 def _history(raw: list) -> list[dict]:
@@ -168,7 +169,7 @@ async def chat(req: ChatRequest):
             msg = StreamedMessage()
             try:
                 for ev in converse_stream(ConverseRequest(
-                    system=sys_prompt, messages=messages, tool_specs=TOOL_SPECS,
+                    system=sys_prompt, messages=messages, tool_specs=available_tool_specs(),
                 )):
                     chunk = msg.feed(ev)
                     if chunk:

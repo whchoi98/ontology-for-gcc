@@ -73,12 +73,9 @@ def _render_distribution_chart(mu: float) -> str:
         "ax.set_xlabel('conversion rate'); ax.set_ylabel('density'); ax.legend()\n"
         "plt.tight_layout(); plt.savefig('out.png', dpi=120)\n"
     )
-    try:
-        out = ci_execute(code)
-        if out.get('images'):
-            return base64.b64encode(out['images'][0]).decode()
-    except Exception:
-        pass
+    out = ci_execute(code)
+    if out.get('images'):
+        return base64.b64encode(out['images'][0]).decode()
     return _render_locally(mu)
 
 
@@ -115,7 +112,7 @@ def simulate(req: RoiRequest) -> dict:
 @router.post('/stream')
 async def simulate_stream(req: RoiRequest) -> StreamingResponse:
     """SSE: simulating → chart_render → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'computing',
                          'desc': f'쿠폰 {req.coupon_amt}원 × {req.duration_days}일 전환율 추정'})
         point = sim_run(

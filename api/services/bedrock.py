@@ -237,7 +237,8 @@ class StreamedMessage:
 
 
 def embed(texts: list[str]) -> list[list[float]]:
-    """Cohere embed-v4 (1024-dim). Returns list of float vectors.
+    """Cohere embed-v4. Returns list of float vectors (1536-dim by default, the
+    dimension the index mapping in data/loader/opensearch_index.py declares).
 
     Response shape varies between Cohere versions and inference profiles —
     handle dict before list to avoid KeyError(0) on dict-style payloads.
@@ -261,10 +262,14 @@ def embed(texts: list[str]) -> list[list[float]]:
 def rerank(query: str, docs: list[dict], top_k: int = 10) -> list[dict]:
     """Cohere rerank-v3 cross-region inference profile.
 
-    Falls back to input order on any error (preserves RRF order from upstream).
+    Without a configured reranker (the default: none is offered in
+    ap-northeast-2) the input order is returned with no call. Falls back to
+    input order on any error (preserves RRF order from upstream).
     """
     if not docs:
         return []
+    if not settings.BEDROCK_RERANKER_INFERENCE_PROFILE_ARN:
+        return docs[:top_k]
     try:
         body = json.dumps({
             'query': query,

@@ -1,10 +1,14 @@
 """Cognito JWT bearer middleware. Verifies JWT signature against the user pool's
 JWKS public keys. Group claim (`cognito:groups`) is exposed via request.state.user_groups
 so downstream router-level guards can authorize per persona.
+
+Three states, in this order: demo public mode lets every request through as the
+demo user; without a user pool and an app client in the environment there is
+nothing to verify a token against, and the answer is 503 (a deployment fault,
+not the caller's); otherwise the ID token is verified and a bad one is 401.
 """
 from __future__ import annotations
 import logging
-import os
 import time
 from typing import Iterable
 import requests
@@ -23,9 +27,6 @@ class CognitoBearerAuth(BaseHTTPMiddleware):
         self.exempt = set(exempt_paths) | {"/healthz", "/docs", "/openapi.json", "/api/auth"}
         self._jwks_cache: dict | None = None
         self._jwks_fetched_at: float = 0.0
-        # CLIENT_ID 매칭으로 같은 user pool 의 다른 app client 토큰 거부.
-        # auth.py 와 같은 default 유지 (둘이 분리되면 audience mismatch 위험).
-        self.client_id = os.environ.get("COGNITO_CLIENT_ID", "422o42g8odcmv21860cu2jta4")
 
     async def dispatch(self, request: Request, call_next):
         if any(request.url.path.startswith(p) for p in self.exempt):
@@ -35,6 +36,11 @@ class CognitoBearerAuth(BaseHTTPMiddleware):
             request.state.user_email = "demo@public-mode"
             request.state.user_groups = ["demo"]
             return await call_next(request)
+        if not (settings.cognito_user_pool_id and settings.cognito_client_id):
+            # No default pool: a token verified against some other pool of the
+            # account would be accepted as this one's.
+            log.error("auth: COGNITO_USER_POOL_ID / COGNITO_CLIENT_ID unset and not in demo mode")
+            return JSONResponse({"error": "authentication is not configured"}, status_code=503)
         # Accept either Authorization: Bearer <token> OR gcc_id_token cookie
         auth = request.headers.get("authorization", "")
         token: str | None = None
@@ -49,7 +55,8 @@ class CognitoBearerAuth(BaseHTTPMiddleware):
             claims = self._verify(token)
         except JWTError as e:
             log.warning("auth: jwt error for %s %s — %s", request.method, request.url.path, e)
-            return JSONResponse({"error": f"invalid token: {e}"}, status_code=401)
+            # The reason stays in the log: it tells a caller which check failed.
+            return JSONResponse({"error": "invalid token"}, status_code=401)
         except Exception as e:
             log.error("auth: unexpected error for %s %s — %s: %s", request.method, request.url.path, type(e).__name__, e)
             return JSONResponse({"error": "authentication error"}, status_code=401)
@@ -77,10 +84,9 @@ class CognitoBearerAuth(BaseHTTPMiddleware):
         key = next((k for k in keys if k["kid"] == kid), None)
         if not key:
             raise JWTError("kid not in JWKS")
-        # audience 검증 활성 — 같은 user pool 의 *다른* app client 토큰
-        # 거부. CLIENT_ID 가 빈 문자열이면 매칭 안 되므로 ENV 필수.
+        # audience 검증 활성 — 같은 user pool 의 *다른* app client 토큰 거부.
         return jwt.decode(
             token, key, algorithms=["RS256"],
-            audience=self.client_id,
+            audience=settings.cognito_client_id,
             options={"verify_at_hash": False},
         )

@@ -62,7 +62,7 @@ def expand(req: LookalikeRequest) -> dict:
 @router.post('/stream')
 async def expand_stream(req: LookalikeRequest) -> StreamingResponse:
     """SSE: embedding → similarity → ranking → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'embedding',
                          'desc': f'seed {len(req.seed_cust_ids)}명 임베딩'})
         out = lookalike_run(

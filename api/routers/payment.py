@@ -71,7 +71,7 @@ def analyze(req: AnalyzeRequest) -> dict:
 @router.post('/stream')
 async def analyze_stream(req: AnalyzeRequest) -> StreamingResponse:
     """SSE: querying_neptune → aggregated → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'querying_neptune',
                          'desc': '139K 거래 × PaymentMethod × GasStation 집계'})
         rows = _query_matrix(req)

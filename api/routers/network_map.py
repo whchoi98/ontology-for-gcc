@@ -56,7 +56,7 @@ def network_map(req: MapRequest) -> dict:
 @router.post('/stream')
 async def network_map_stream(req: MapRequest) -> StreamingResponse:
     """SSE: querying_neptune → aggregated → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'querying_neptune',
                          'desc': '8.5K GasStation 시도×브랜드 집계'})
         rows = _query_stations()

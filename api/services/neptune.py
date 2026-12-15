@@ -10,6 +10,7 @@ Always pass parameters as keyword (CLAUDE.md convention).
 from __future__ import annotations
 import json
 import os
+import threading
 from functools import lru_cache
 from typing import Optional
 
@@ -20,6 +21,20 @@ import requests
 @lru_cache
 def _session() -> boto3.Session:
     return boto3.Session()
+
+
+# One HTTP session per worker thread: a query reuses the TLS connection of the
+# one before it instead of opening a new one. requests.Session is not safe to
+# share between threads, and the routers run on the threadpool.
+_local = threading.local()
+
+
+def _http() -> requests.Session:
+    http = getattr(_local, 'http', None)
+    if http is None:
+        http = requests.Session()
+        _local.http = http
+    return http
 
 
 NEPTUNE_ENDPOINT = os.environ.get('NEPTUNE_ENDPOINT', '')
@@ -57,6 +72,6 @@ def open_cypher(
         REGION,
     ).add_auth(aws_req)
     prep = aws_req.prepare()
-    r = requests.post(url, data=body, headers=dict(prep.headers), timeout=timeout, verify=True)
+    r = _http().post(url, data=body, headers=dict(prep.headers), timeout=timeout, verify=True)
     r.raise_for_status()
     return r.json()

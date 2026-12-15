@@ -172,25 +172,23 @@ def cluster_features(rows: List[dict]) -> dict:
         "else:\n"
         "    print(json.dumps({'assignments': [], 'centroids': []}))\n"
     )
-    try:
-        out = ci_execute(code)
-        if out.get('images'):
-            payload: dict = {}
-            try:
-                last = (out.get('output') or '').strip().splitlines()[-1]
-                payload = json.loads(last)
-            except Exception:
-                payload = {}
-            chart = base64.b64encode(out['images'][0]).decode()
-            if payload.get('assignments') and chart:
-                return {
-                    'assignments': payload.get('assignments', []),
-                    'centroids': payload.get('centroids', []),
-                    'chart_png_b64': chart,
-                }
-        log.warning("AgentCore returned empty for cluster — local sklearn fallback")
-    except Exception as e:
-        log.warning("AgentCore execute failed (%s) — local fallback", e)
+    out = ci_execute(code)
+    if out.get('images'):
+        payload: dict = {}
+        try:
+            last = (out.get('output') or '').strip().splitlines()[-1]
+            payload = json.loads(last)
+        except Exception:
+            payload = {}
+        chart = base64.b64encode(out['images'][0]).decode()
+        if payload.get('assignments') and chart:
+            return {
+                'assignments': payload.get('assignments', []),
+                'centroids': payload.get('centroids', []),
+                'chart_png_b64': chart,
+            }
+    if not out.get('unavailable'):
+        log.warning("sandbox returned no clusters — clustering in the API container")
     return _cluster_locally(rows)
 
 

@@ -201,6 +201,25 @@ TOOL_SPECS: list = [
 assert len({t['toolSpec']['name'] for t in TOOL_SPECS}) == 10, '10 unique tools required'
 
 
+def available_tool_specs() -> list:
+    """TOOL_SPECS without the tools whose store is not provisioned.
+
+    `memory_recall` and `kb_lookup` can only answer "nothing" until an AgentCore
+    Memory and a Knowledge Base exist; offering them costs the model a tool round
+    for an empty result. The registry itself stays whole (`dispatch` still routes
+    all ten).
+    """
+    from api.config import settings
+    from api.services import agentcore
+
+    absent = set()
+    if agentcore.unavailable_reason(settings.AGENTCORE_MEMORY_ID):
+        absent.add('memory_recall')
+    if not settings.BEDROCK_KB_ID:
+        absent.add('kb_lookup')
+    return [t for t in TOOL_SPECS if t['toolSpec']['name'] not in absent]
+
+
 def dispatch(
     name: str,
     input: dict,

@@ -48,7 +48,7 @@ def _summarize(persona_id: Optional[str], rows: list) -> str:
 
 @router.post('/stream')
 async def stream(req: InsightsRequest) -> StreamingResponse:
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'aggregating'})
         rows = aggregate_fuel_grade_trend()
         yield ('phase', {'name': 'aggregated', 'count': len(rows)})

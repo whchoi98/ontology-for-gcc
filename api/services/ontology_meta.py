@@ -1,28 +1,19 @@
 """Plan 5 Task 5.2.1 — 25 클래스 schema + opinet_codes + validation 통합 export."""
 from __future__ import annotations
 from pathlib import Path
-from data.schemas import ALL_CLASSES, ALL_RELATIONS
+
+from api.services import ontology_schema
 
 
 def schema_summary() -> dict:
-    """Pydantic introspection on 25 classes + 31 relations."""
-    classes = []
-    for c in ALL_CLASSES:
-        fields = []
-        for fn, info in c.model_fields.items():
-            fields.append({
-                'name': fn,
-                'type': str(info.annotation),
-                'required': info.is_required(),
-            })
-        classes.append({'name': c.__name__, 'fields': fields})
-    relations = [{'source': s, 'edge': e, 'target': t} for s, e, t in ALL_RELATIONS]
-    return {
-        'class_count': len(ALL_CLASSES),
-        'relation_count': len(ALL_RELATIONS),
-        'classes': classes,
-        'relations': relations,
-    }
+    """The declared schema: 25 classes with their properties, 31 relationships.
+
+    Built once per process by `ontology_schema.schema()`, which keeps the keys
+    this function returned before (`class_count`, `relation_count`,
+    `classes[].name`, `classes[].fields[].{name,type,required}`, `relations`)
+    and adds the rest. Neptune is not asked.
+    """
+    return ontology_schema.schema()
 
 
 def standards() -> dict:

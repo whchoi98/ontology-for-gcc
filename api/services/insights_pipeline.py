@@ -97,11 +97,9 @@ def render_trend_chart(rows: List[dict]) -> str:
         "ax.legend(); ax.grid(alpha=0.3); plt.xticks(rotation=45)\n"
         "plt.tight_layout(); plt.savefig('out.png', dpi=120)\n"
     )
-    try:
-        out = ci_execute(code)
-        if out.get('images'):
-            return base64.b64encode(out['images'][0]).decode()
-        log.warning("AgentCore returned empty images, falling back to local matplotlib")
-    except Exception as e:
-        log.warning("AgentCore execute failed (%s) — local fallback", e)
+    out = ci_execute(code)
+    if out.get('images'):
+        return base64.b64encode(out['images'][0]).decode()
+    if not out.get('unavailable'):
+        log.warning("sandbox returned no image — rendering in the API container")
     return _render_locally(rows)

@@ -23,7 +23,7 @@ class ClusterRequest(BaseModel):
 
 @router.post('/stream')
 async def stream(req: ClusterRequest) -> StreamingResponse:
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'fetching_features'})
         rows = features_query()
         yield ('phase', {'name': 'clustering', 'n': len(rows)})

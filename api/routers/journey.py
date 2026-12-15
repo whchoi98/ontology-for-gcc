@@ -60,7 +60,7 @@ def journey(req: JourneyRequest) -> dict:
 @router.post('/stream')
 async def journey_stream(req: JourneyRequest) -> StreamingResponse:
     """SSE: querying_neptune → merging (4 source timeline) → compute_done → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'querying_neptune',
                          'desc': f'cust_id={req.cust_id} 4-source 조회'})
         out = build_journey(req.cust_id)

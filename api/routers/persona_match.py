@@ -92,7 +92,7 @@ async def match_stream(req: MatchRequest) -> StreamingResponse:
     """SSE pipeline:
       querying_neptune → query_done → scoring → compute_done →
       summary_streaming (delta) → summary_done → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'querying_neptune',
                          'desc': f'{len(req.cust_ids)}명 Customer 조회'})
         matches, avg_scores, best_counts = _query_and_score(req.cust_ids)

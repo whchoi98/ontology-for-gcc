@@ -25,12 +25,39 @@ def test_embed_returns_1024_vector():
         assert len(v) == 1 and len(v[0]) == 1024
 
 
-def test_rerank_falls_back_to_input_order_on_error():
+def test_rerank_falls_back_to_input_order_on_error(monkeypatch):
+    from api.config import settings
+    monkeypatch.delenv('BEDROCK_RERANKER_INFERENCE_PROFILE_ARN', raising=False)
+    monkeypatch.setattr(settings, 'rerank_model', 'cohere.rerank-v3-5:0')
     docs = [{'text': 'a'}, {'text': 'b'}, {'text': 'c'}]
     with patch('api.services.bedrock._client') as mc:
         mc.return_value.invoke_model.side_effect = Exception('rerank down')
         out = rerank('query', docs)
         assert [d['text'] for d in out] == ['a', 'b', 'c']
+        mc.return_value.invoke_model.assert_called_once()
+
+
+def test_rerank_without_a_configured_model_makes_no_call(monkeypatch):
+    from api.config import settings
+    monkeypatch.delenv('BEDROCK_RERANKER_INFERENCE_PROFILE_ARN', raising=False)
+    monkeypatch.setattr(settings, 'rerank_model', '')
+    docs = [{'text': 'a'}, {'text': 'b'}, {'text': 'c'}]
+    with patch('api.services.bedrock._client') as mc:
+        out = rerank('query', docs, top_k=2)
+        assert [d['text'] for d in out] == ['a', 'b']
+        mc.assert_not_called()
+
+
+def test_rerank_orders_by_relevance_when_configured(monkeypatch):
+    from api.config import settings
+    monkeypatch.delenv('BEDROCK_RERANKER_INFERENCE_PROFILE_ARN', raising=False)
+    monkeypatch.setattr(settings, 'rerank_model', 'cohere.rerank-v3-5:0')
+    docs = [{'text': 'a'}, {'text': 'b'}, {'text': 'c'}]
+    payload = b'{"results": [{"index": 0, "relevance_score": 0.1}, {"index": 2, "relevance_score": 0.9}]}'
+    with patch('api.services.bedrock._client') as mc:
+        mc.return_value.invoke_model.return_value = {'body': MagicMock(read=lambda: payload)}
+        out = rerank('query', docs, top_k=2)
+        assert [d['text'] for d in out] == ['c', 'a']
 
 
 # ---- Claude Sonnet 5.5 request and response shape (ADR-0023) ----------------

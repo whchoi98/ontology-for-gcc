@@ -82,7 +82,7 @@ def check(req: CheckRequest) -> dict:
 @router.post('/stream')
 async def check_stream(req: CheckRequest) -> StreamingResponse:
     """SSE: querying_neptune → guardrail → compute_done → summary_streaming → result."""
-    async def gen():
+    def gen():
         yield ('phase', {'name': 'querying_neptune',
                          'desc': f'{len(req.target_cust_ids)}명 약관 동의 매트릭스'})
         eligible, blocked = _eligibility(req.target_cust_ids)

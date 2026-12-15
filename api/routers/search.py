@@ -82,7 +82,7 @@ def _run_search(query: str, persona_id: Optional[str], size: int) -> dict:
         vec = embed([query])
     except Exception as e:
         log.exception("search: embed FAILED")
-        raise RuntimeError(f"embed failed: {type(e).__name__}: {e}") from e
+        raise RuntimeError(f"embed failed: {type(e).__name__}") from e
     if not vec:
         log.warning("search: embed returned empty list")
         return {
@@ -99,7 +99,7 @@ def _run_search(query: str, persona_id: Optional[str], size: int) -> dict:
         return {
             'query': query, 'persona_id': p['persona_id'],
             'results': [], 'subgraph': {'nodes': [], 'edges': []},
-            'note': f'opensearch unavailable: {type(e).__name__}: {e}',
+            'note': f'opensearch unavailable: {type(e).__name__}',
         }
     log.info("search: hybrid_search OK hits=%d", len(hits))
 
@@ -135,7 +135,7 @@ def search_sync(req: SearchRequest) -> dict:
 
 @router.post('/search/stream')
 async def search_streaming(req: SearchRequest):
-    async def gen():
+    def gen():
         yield ('phase', {
             'name': 'embedding',
             'persona': get_persona(req.persona_id)['name_kr'],

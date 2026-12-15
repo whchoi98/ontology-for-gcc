@@ -12,11 +12,13 @@ def _agent():
 
 
 def run(input: dict, *, persona_id: str, session_id: str, cust_id):
-    if not settings.bedrock_kb_id:
-        return {'snippets': []}
+    kb_id = settings.BEDROCK_KB_ID
+    if not kb_id:
+        # No knowledge base is provisioned: say so, instead of "no document matched".
+        return {'snippets': [], 'unavailable': 'not_configured'}
     try:
         resp = _agent().retrieve(
-            knowledgeBaseId=settings.bedrock_kb_id,
+            knowledgeBaseId=kb_id,
             retrievalQuery={'text': input.get('query', '')},
             retrievalConfiguration={
                 'vectorSearchConfiguration': {

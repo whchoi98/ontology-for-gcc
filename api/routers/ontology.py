@@ -9,6 +9,9 @@ router = APIRouter(prefix='/api/ontology', tags=['ontology'])
 
 @router.get('/schema')
 def schema_route():
+    """Every class with its properties and every relationship type, as declared
+    in `data/schemas.py` (see `api/services/ontology_schema.py` for the shape).
+    Neptune is not asked."""
     return schema_summary()
 
 

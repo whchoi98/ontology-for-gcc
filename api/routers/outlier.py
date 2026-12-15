@@ -58,7 +58,7 @@ def detect(req: OutlierRequest) -> dict:
 @router.post('/detect-stream')
 async def detect_stream(req: OutlierRequest) -> StreamingResponse:
     """SSE: cohort_select → detecting → compute_done → summary_streaming → result."""
-    async def gen():
+    def gen():
         cohort = req.cohort_filter or select(req.persona_id or 'data-ai', 'K')
         yield ('phase', {'name': 'querying',
                          'desc': f'cohort {len(cohort)}명 선정'})

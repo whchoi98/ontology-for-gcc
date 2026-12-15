@@ -1,15 +1,20 @@
-"""FastAPI entry — registers all 12 scenario routers + auth middleware + CORS."""
+"""FastAPI entry — registers the routers, the auth middleware and CORS."""
 from __future__ import annotations
+import importlib
 import logging
+from typing import List, Tuple
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
 from api.config import settings
 from api.middleware_auth import CognitoBearerAuth
 
 logging.basicConfig(level=settings.log_level)
 log = logging.getLogger("gcc.api")
 
-app = FastAPI(title="ontology-gcc api", version="0.2.0")
+app = FastAPI(title="ontology-gcc api", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -24,80 +29,57 @@ app.add_middleware(
 )
 app.add_middleware(CognitoBearerAuth, exempt_paths=["/healthz", "/docs", "/openapi.json"])
 
+# (module under api/routers, prefix). A router without a prefix here carries
+# its own (`/api/<scenario>`).
+ROUTERS: List[Tuple[str, str]] = [
+    ("auth", "/api"),
+    ("ops", "/api"),
+    ("ops_resources", ""),
+    ("objects", ""),
+    ("personas", ""),
+    ("ontology", ""),
+    # Scenarios A–N.
+    ("search", ""),
+    ("chat", ""),
+    ("insights", ""),
+    ("persona_match", ""),
+    ("cluster", ""),
+    ("lookalike", ""),
+    ("campaign_roi", ""),
+    ("network_map", ""),
+    ("compliance", ""),
+    ("external_signal", ""),
+    ("outlier", ""),
+    ("payment", ""),
+    ("journey", ""),
+    ("weather", ""),
+]
+
+# Routers that failed to import. The app still starts — the others can be
+# looked at — but /healthz answers 503, so the load balancer does not put a
+# task with missing routes into service and a rollout of a broken image stops
+# at the old tasks.
+failed_routers: List[str] = []
+
+
+def _register() -> None:
+    for name, prefix in ROUTERS:
+        try:
+            module = importlib.import_module(f"api.routers.{name}")
+            app.include_router(module.router, prefix=prefix)
+        except Exception:
+            log.exception("router %s not registered", name)
+            failed_routers.append(name)
+
+
+_register()
+
 
 @app.get("/healthz")
-def healthz():
-    return {"status": "ok"}
-
-
-# 인프라 자원 가시성 — ops 라우터의 catch-all /{area}보다 먼저 등록되어야
-# /api/ops/resources가 정확한 경로로 매칭된다 (FastAPI는 등록 순서대로 시도).
-try:
-    from api.routers import ops_resources
-    app.include_router(ops_resources.router)
-except Exception as e:
-    log.warning("ops_resources router not registered: %s", e)
-
-
-# Plan 3 — only auth + ops routers retained from the legacy loop.
-def _try_register():
-    for module_name in ["auth", "ops"]:
-        try:
-            mod = __import__(f"api.routers.{module_name}", fromlist=["router"])
-            app.include_router(mod.router, prefix="/api")
-        except Exception as e:
-            log.warning("router %s not yet registered: %s", module_name, e)
-
-
-_try_register()
-
-# Plan 2 Task 2.6.1 — 25-class GCC objects router (carries own `/api/objects` prefix)
-try:
-    from api.routers import objects
-    app.include_router(objects.router)
-except Exception as e:
-    log.warning("objects router not registered: %s", e)
-
-# Plan 3 Task 3.1.3 — 5 부서 personas SSOT endpoint (own /api/personas prefix)
-try:
-    from api.routers import personas
-    app.include_router(personas.router)
-except Exception as e:
-    log.warning("personas router not registered: %s", e)
-
-# Plan 3 Task 3.2.2 — /api/search + /api/search/stream (SSE phases)
-try:
-    from api.routers import search as search_router
-    app.include_router(search_router.router)
-except Exception as e:
-    log.warning("search router not registered: %s", e)
-
-# Plan 3 Task 3.4.3 — /api/chat — Converse 다회차 + 10 도구 + Memory + Guardrail
-try:
-    from api.routers import chat as chat_router
-    app.include_router(chat_router.router)
-except Exception as e:
-    log.warning("chat router not registered: %s", e)
-
-# Plan 4 — 12 시나리오 라우터 (C~N) — 각 라우터가 own prefix 보유.
-for module_name in [
-    "insights", "persona_match", "cluster", "lookalike", "campaign_roi",
-    "network_map", "compliance", "external_signal", "outlier", "payment",
-    "journey", "weather",
-]:
-    try:
-        mod = __import__(f"api.routers.{module_name}", fromlist=["router"])
-        app.include_router(mod.router)
-    except Exception as e:
-        log.warning("plan4 router %s not registered: %s", module_name, e)
-
-# Plan 5 Task 5.2.1 — /api/ontology/{schema,standards,validation}
-try:
-    from api.routers import ontology as ontology_router
-    app.include_router(ontology_router.router)
-except Exception as e:
-    log.warning("ontology router not registered: %s", e)
-
-# Note: 인프라 자원 가시성 라우터는 main.py 상단의 ops 라우터 (catch-all /{area})
-# 보다 먼저 등록되어야 FastAPI가 정확한 /api/ops/resources 경로를 우선 매칭한다.
-# 등록 순서가 빠른 라우트가 먼저 시도되므로 위쪽으로 이동.
+def healthz() -> JSONResponse:
+    if failed_routers:
+        return JSONResponse(
+            {"status": "degraded", "failed_routers": sorted(failed_routers)},
+            status_code=503,
+        )
+    return JSONResponse({"status": "ok"})

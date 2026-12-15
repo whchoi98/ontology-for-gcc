@@ -4,11 +4,14 @@ In-process buffer for guardrail violations + Neptune count probes + agent trace 
 Defensive — Neptune unreachable returns -1; no exception leaks.
 """
 from __future__ import annotations
+import logging
 import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
+
+log = logging.getLogger("gcc.ops_metrics")
 
 # guardrail violation 누적 (in-process — Plan 5에선 단순 buffer)
 _GUARDRAIL_BUF: deque = deque(maxlen=200)
@@ -96,7 +99,8 @@ def eval_scoreboard() -> dict:
     try:
         return json.loads(p.read_text(encoding='utf-8'))
     except Exception as e:
-        return {'scenarios': [], 'overall_pass_pct': 0, 'error': str(e)[:200]}
+        log.warning("eval scoreboard unreadable: %s: %s", type(e).__name__, e)
+        return {'scenarios': [], 'overall_pass_pct': 0, 'error': type(e).__name__}
 
 
 def trace_timeline(limit: int = 100) -> dict:
@@ -110,7 +114,8 @@ def trace_timeline(limit: int = 100) -> dict:
         buf = get_trace_buf()
         return {'trace': buf[-limit:], 'total': len(buf)}
     except Exception as e:
-        return {'trace': [], 'total': 0, 'error': str(e)[:200]}
+        log.warning("trace buffer unreadable: %s: %s", type(e).__name__, e)
+        return {'trace': [], 'total': 0, 'error': type(e).__name__}
 
 
 def guardrail_log() -> dict:

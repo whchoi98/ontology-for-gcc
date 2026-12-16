@@ -103,15 +103,56 @@ CDK 로 circuit breaker 를 배포한 뒤에는 health check 를 통과하지 �
 (ADR-0025). 스택을 배포하기 전에는 그 화면의 컴퓨트, 그래프, 검색, 엣지, 스토리지 그룹이
 「권한 없음」이나 「찾을 수 없음」으로 표시된다. 화면의 나머지와 시나리오는 영향이 없다.
 
+2026-12-16 에 두 스택을 배포했다. 그 전까지 CloudFormation 의 템플릿에는 손으로 설정한 값이
+없었다: ALB 의 403 기본 동작과 `X-Origin-Verify` 조건, CloudFront 의 alias, 인증서, origin header.
+이런 스택을 일반 변경 세트로 배포하다 실패하면 롤백이 이전 템플릿으로 돌아가 그 값들을 제거한다.
+그래서 실패하면 배포 전 실제 상태로 돌아가는 drift-aware 변경 세트(`--revert-drift`)를 쓴다.
+
+스택은 compute, edge 순서로 하나씩 배포한다. 변경 세트를 만들어 읽은 뒤에 실행한다.
+
 ```bash
+set -a; . ./.env; set +a     # bin/gcc.ts 가 RETAIL_VPC_* 를 읽는다
 cd infra-cdk
-npx cdk diff ontology-gcc-dev-compute ontology-gcc-dev-edge -c domain=gcc.whchoi.net
-npx cdk deploy ontology-gcc-dev-compute ontology-gcc-dev-edge -c domain=gcc.whchoi.net
+npx cdk diff ontology-gcc-dev-compute ontology-gcc-dev-edge -c domain=gcc.whchoi.net --no-change-set
+
+STACK=compute; REGION=ap-northeast-2      # 끝난 뒤 STACK=edge; REGION=us-east-1 로 반복
+CS=gcc-$STACK-$(date +%Y%m%d)
+
+# 1) 변경 세트만 만든다 (실행하지 않는다)
+npx cdk deploy ontology-gcc-dev-$STACK -e -c domain=gcc.whchoi.net \
+  --revert-drift --no-version-reporting \
+  --method prepare-change-set --change-set-name $CS
+
+# 2) 읽는다. --query 없이 출력하면 ALB rule 의 X-Origin-Verify 값이 함께 출력된다
+aws cloudformation describe-change-set --stack-name ontology-gcc-dev-$STACK \
+  --change-set-name $CS --region $REGION --output table \
+  --query 'Changes[].ResourceChange.{action:Action,type:ResourceType,id:LogicalResourceId,replace:Replacement,drift:ResourceDriftStatus}'
+
+# 3) 예상과 같으면 실행하고 끝날 때까지 기다린다
+aws cloudformation execute-change-set --stack-name ontology-gcc-dev-$STACK \
+  --change-set-name $CS --region $REGION
+aws cloudformation wait stack-update-complete --stack-name ontology-gcc-dev-$STACK --region $REGION
 ```
 
-`cdk diff` 를 먼저 읽는다. live 의 ALB listener rule 에는 손으로 만든 것이 있어(priority 50000)
-compute 스택의 diff 가 예상과 다르면 배포하지 않는다. edge 스택 배포는 Lambda@Edge 새 버전을
-CloudFront 에 연결하므로 전파에 몇 분이 걸린다.
+읽을 때 확인할 것:
+
+- `.env` 의 `COGNITO_USER_POOL_ID` 가 비어 있어야 Lambda@Edge 가 요청을 그대로 통과시킨다 (ADR-0017).
+  값이 있으면 edge 가 로그인을 요구하는데 로그인은 아직 끝까지 연결되어 있지 않다.
+- drift-aware 변경 세트는 템플릿에 없는 수동 변경을 템플릿 값으로 되돌린다. ECS 서비스의 태스크
+  정의가 CDK 의 것(`:latest` 이미지)으로 바뀌므로 `:latest` 와 배포한 SHA 태그의 digest 가 같은지
+  먼저 확인한다 (`aws ecr describe-images --image-ids imageTag=latest imageTag=<TAG>`).
+- `--no-version-reporting` 을 빼면 변경 세트 생성이 `requires replacement of drifted resources` 로
+  실패한다. drift-aware 변경 세트가 `AWS::CDK::Metadata` 를 교체 대상으로 판단하기 때문이다.
+- edge 의 변경 세트는 compute 가 끝난 뒤에 만든다. compute 가 태스크 role 이름을 us-east-1 로
+  내보내고 edge 가 그 값으로 `ApiInfraStatusPolicy` 를 role 에 붙인다.
+- 그 정책은 compute 스택의 role 에 edge 스택이 붙인 것이다. AWS 문서에 따르면 drift-aware 변경
+  세트는 다른 스택이 붙인 정책을 drift 로 보고 제거할 수 있다. compute 의 변경 세트에 태스크 role
+  변경이 보이면 실행한 뒤 edge 를 다시 배포한다.
+
+edge 스택은 CloudFront 전파 때문에 8 분쯤 걸리고 `One or more resources could not be deleted` 로
+끝난다. 이전 Lambda@Edge 버전은 replica 가 남아 있는 동안 삭제되지 않으며 스택 상태는
+`UPDATE_COMPLETE` 다. live 의 ALB 에는 손으로 만든 priority 50000 rule 이 남아 있다. CDK 의
+priority 100 rule 과 조건, 대상이 같다.
 
 ## Verification
 
@@ -208,6 +249,7 @@ aws ecs update-service --cluster ontology-gcc-dev-cluster \
 | `/healthz` 가 `503 {"status": "degraded", "failed_routers": [...]}` | router import 실패 (문법 오류, 빠진 의존성) | `failed_routers` 의 이름으로 CloudWatch 로그에서 `router <name> not registered` 의 traceback 확인 |
 | 배포가 `FAILED` 로 끝나고 이전 태스크 정의로 복귀 | circuit breaker 가 health check 실패를 감지 | 실패한 태스크의 로그 확인 후 이미지를 고쳐 다시 배포 |
 | `/ops/resources` 의 그룹이 「권한 없음」 | 태스크 role 에 상태 읽기 권한 없음 | 5b 의 CDK 배포 |
+| 변경 세트 생성이 `requires replacement of drifted resources` 로 실패 | drift-aware 변경 세트가 `AWS::CDK::Metadata` 를 교체 대상으로 판단 | `--no-version-reporting` 을 붙여 다시 만든다 (5b) |
 | `AuthorizationException 403` (OpenSearch) | task uptime 6h+ + `AWS4Auth(frozen)` (legacy) | `AWSV4SignerAuth` 적용 확인 (ADR-0012) |
 
 ## Related

@@ -123,6 +123,7 @@ docker build --platform linux/arm64 -f web/Dockerfile -t <ecr>/ontology-gcc-dev-
 # 외부 active zone (다른 account) 의 gcc.whchoi.net CNAME 충돌 시 `-c domain=`
 # 옵션 *생략* — CloudFront default URL 만 만들고 사용자 수동 CNAME 처리 (ADR-0018).
 cd infra-cdk && npx cdk deploy --all -c domain=gcc.whchoi.net
+# A stack whose live resources were changed by hand: build a drift-aware change set, read it, then execute (Runbook 01, step 5b).
 
 # Force ECS rollout (after image push)
 aws ecs update-service --cluster ontology-gcc-dev-cluster --service ontology-gcc-dev-api --force-new-deployment

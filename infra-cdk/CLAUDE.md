@@ -39,6 +39,7 @@ infra-cdk/
 - **운영 상태 읽기 권한** (ADR-0025): `/api/ops/resources` 가 읽는 describe 권한은 이 배포의 자원에만 준다. ComputeStack 이 ECS 서비스 두 개, Neptune 클러스터와 인스턴스, AOSS 컬렉션(조건 `aoss:collection`), `cloudwatch:GetMetricData` 를 주고, EdgeStack 이 자기 배포, 사용자 풀, 배포 ID parameter(`/<prefix>/edge/distribution-id`)를 준다. `List*` action 은 주지 않는다. `tests/infra/test_status_read_grants.py` 가 API 의 호출과 대조한다.
 - **자원 이름 prefix**: `compute-stack.ts` 의 `RESOURCE_PREFIX` 가 API 의 `GCC_RESOURCE_PREFIX` 다. API 가 이 값에서 클러스터, 서비스, Neptune, 컬렉션 이름을 만든다.
 - **Deployment circuit breaker**: 두 서비스 모두 L1 override 로 켠다 (`Enable`, `Rollback`). L2 의 `circuitBreaker` prop 은 DeploymentController 도 함께 설정해 이름이 고정된 서비스를 교체하게 한다.
+- **수동 변경이 있는 스택의 배포**: live 를 손으로 바꾼 스택은 `--revert-drift` 로 drift-aware 변경 세트를 만들어 읽은 뒤 실행한다 (Runbook 01 5b). 실패하면 이전 템플릿이 아니라 배포 전 실제 상태로 돌아간다. `AWS::CDK::Metadata` 가 변경 세트 생성을 막으므로 `--no-version-reporting` 을 함께 쓴다. 2026-12-16 배포로 compute 와 edge 의 템플릿이 live 와 같아졌다.
 - **Cognito 설정의 전달**: `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN` 은 synth 시점의 환경에 있을 때만 API 태스크에 설정한다. 앱 클라이언트의 콜백 주소는 `/api/auth/callback`, 로그아웃 주소는 `/` 로 끝난다 (API 가 보내는 값과 글자 그대로 같아야 한다).
 - **DEMO_PUBLIC_MODE prod guard**: `-c stage=prod` 시 환경변수 자체 생성 안 함 → fail-closed (ADR-0015).
 - **ARM64 강제**: Task Def 의 `cpuArchitecture: 'ARM64'`. CDK 가 검증해 줌.
@@ -46,8 +47,15 @@ infra-cdk/
 ## 빌드 / 테스트 / 배포
 
 ```bash
+# synth 전에 .env 를 셸 환경으로 읽는다 (bin/gcc.ts 가 RETAIL_VPC_ID 를 요구한다)
+set -a; . ../.env; set +a
+
 # 합성만 (배포 X)
 npx cdk synth
+
+# live 를 손으로 바꾼 스택: 변경 세트를 만들어 읽은 뒤 실행 (Runbook 01 5b)
+npx cdk deploy ontology-gcc-dev-compute -e -c domain=gcc.whchoi.net \
+  --revert-drift --no-version-reporting --method prepare-change-set
 
 # 의존성 순서대로 배포 (cdk.json 의 requireApproval: "never" 가 자동 승인)
 npx cdk deploy --all -c domain=gcc.whchoi.net

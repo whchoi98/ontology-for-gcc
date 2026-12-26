@@ -2965,7 +2965,7 @@ aws acm request-certificate --domain-name mfg-ontology.whchoi.net --validation-m
 curl -sI https://mfg-ontology.whchoi.net  # expect 302 → Cognito hosted UI
 ```
 
-Login as `demo@whchoi.net` / `!234Qwer`, navigate Buyer → search, expect Cytoscape graph render.
+Login as `demo@whchoi.net` / `<DEMO_PASSWORD>`, navigate Buyer → search, expect Cytoscape graph render.
 
 - [ ] **Step 5: Commit + tag**
 

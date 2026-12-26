@@ -62,7 +62,7 @@ STACK DEPLOY SUMMARY
      UserPoolId           = us-east-1_zQZZJRYer
      UserPoolClientId     = 422o42g8odcmv21860cu2jta4
    Seed users: admin@whchoi.net (group: admin), demo@whchoi.net (group: buyer)
-   Password:   !234Qwer (set via Cognito adminSetUserPassword custom resource)
+   Password:   <DEMO_PASSWORD> (set via Cognito adminSetUserPassword custom resource)
    Cognito domain: ontology-gcc-dev.auth.us-east-1.amazoncognito.com
 
 6. ontology-gcc-dev-observability  (ap-northeast-2)  CREATE_COMPLETE

@@ -137,5 +137,4 @@ Cognito demo passwords are not for production use. Please report security issues
   east-west SG rules.
 - Lambda@Edge JWKS cache uses in-memory state — across many cold starts the
   cache hit rate drops, slightly increasing the per-cold-start cost.
-- Cognito demo passwords (`!234Qwer`) are intentionally weak for demo
-  reproducibility. Rotate immediately for any non-demo deployment.
+- The Cognito demo password is not stored in this repository.

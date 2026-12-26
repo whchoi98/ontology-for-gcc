@@ -106,3 +106,19 @@ def test_object_registry_id_prop_matches_node_pk():
     # equal the node MERGE pk or the detail lookup 404s / finds the wrong node.
     assert _TYPE_REGISTRY["offer"]["id_prop"] == _node_pk("Offer")    # offer_cd
     assert _TYPE_REGISTRY["coupon"]["id_prop"] == _node_pk("Coupon")  # coupon_no
+
+
+def test_bucket_name_comes_from_the_environment_or_the_account(monkeypatch):
+    class _Sts:
+        def get_caller_identity(self):
+            return {'Account': '123456789012'}
+
+    monkeypatch.setattr(cb.boto3, 'client', lambda *_args, **_kwargs: _Sts())
+    monkeypatch.delenv('SYNTHETIC_DATA_BUCKET', raising=False)
+    cb.synthetic_bucket.cache_clear()
+    assert cb.synthetic_bucket() == 'ontology-gcc-dev-synthetic-data-123456789012'
+
+    monkeypatch.setenv('SYNTHETIC_DATA_BUCKET', 'my-bucket')
+    cb.synthetic_bucket.cache_clear()
+    assert cb.synthetic_bucket() == 'my-bucket'
+    cb.synthetic_bucket.cache_clear()

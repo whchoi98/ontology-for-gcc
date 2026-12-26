@@ -245,7 +245,8 @@ def _written_by_the_loader(model: Type[BaseModel], label: str, pk_field: str) ->
     """The properties `load_label` sets on the node of one full record."""
     values = {n: _sample(info.annotation) for n, info in model.model_fields.items()}
     line = model.model_construct(**values).model_dump_json()  # what data/load.py uploads
-    with patch.object(cypher_bulk, '_flush_batch') as flush:
+    with patch.object(cypher_bulk, '_flush_batch') as flush, \
+         patch.object(cypher_bulk, 'synthetic_bucket', return_value='bucket'):
         cypher_bulk.load_label(_OneObjectS3([line]), 'nodes/sample/', label, pk_field)
     _label, _pk, batch = flush.call_args[0]
     assert len(batch) == 1

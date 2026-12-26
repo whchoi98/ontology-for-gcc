@@ -108,7 +108,7 @@ docs/        ADR + runbook + architecture
 
 ```bash
 # 이미지 빌드 + 푸시 (ARM64 필수)
-ECR=061525506239.dkr.ecr.ap-northeast-2.amazonaws.com
+ECR=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.ap-northeast-2.amazonaws.com
 TAG=v1.0.<patch>
 docker build --platform linux/arm64 -f web/Dockerfile \
   --build-arg NEXT_PUBLIC_APP_VERSION=$TAG \

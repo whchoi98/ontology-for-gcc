@@ -26,8 +26,9 @@ aws ecs describe-services --cluster ontology-gcc-dev-cluster \
   --output table
 
 # ALB target health
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 aws elbv2 describe-target-health \
-  --target-group-arn arn:aws:elasticloadbalancing:ap-northeast-2:061525506239:targetgroup/ontolo-AlbHt-UIA5ED7AZXG8/8eaf3e2654d37aeb \
+  --target-group-arn arn:aws:elasticloadbalancing:ap-northeast-2:$ACCOUNT:targetgroup/ontolo-AlbHt-UIA5ED7AZXG8/8eaf3e2654d37aeb \
   --region ap-northeast-2 \
   --query 'TargetHealthDescriptions[].TargetHealth.State' --output text
 ```

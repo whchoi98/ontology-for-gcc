@@ -706,7 +706,7 @@ Nodes (10): 신규 라우터 + 서비스, 객체 탐색 강화, 메타 페이지
 
 ### Community 96 - "Community 96"
 Cohesion: 0.2
-Nodes (10): code:dockerfile (FROM --platform=linux/arm64 public.ecr.aws/docker/library/py), code:bash (#!/usr/bin/env bash), code:typescript (// One-shot loader — pushed image runs `run.sh` then exits.), code:typescript (import * as ecs from 'aws-cdk-lib/aws-ecs';), code:typescript (test('loader ECR + Task Definition created', () => {), code:bash (ACCOUNT=061525506239), code:bash (cd infra-cdk), code:bash (NEPTUNE_HOST=$(aws cloudformation describe-stacks --stack-na) (+2 more)
+Nodes (10): code:dockerfile (FROM --platform=linux/arm64 public.ecr.aws/docker/library/py), code:bash (#!/usr/bin/env bash), code:typescript (// One-shot loader — pushed image runs `run.sh` then exits.), code:typescript (import * as ecs from 'aws-cdk-lib/aws-ecs';), code:typescript (test('loader ECR + Task Definition created', () => {), code:bash (ACCOUNT=123456789012), code:bash (cd infra-cdk), code:bash (NEPTUNE_HOST=$(aws cloudformation describe-stacks --stack-na) (+2 more)
 
 ### Community 97 - "Community 97"
 Cohesion: 0.2
@@ -1062,7 +1062,7 @@ Nodes (6): code:python (# api/routers/eight_d.py — Scenario J), code:python (#
 
 ### Community 186 - "Community 186"
 Cohesion: 0.33
-Nodes (6): code:bash (ACCOUNT=061525506239), code:bash (cd infra-cdk), code:bash (aws ecs describe-services --cluster ontology-mfg-dev-cluster), code:bash (ALB=$(aws cloudformation describe-stacks --stack-name ontolo), code:bash (git add infra-cdk/lib/compute-stack.ts), Task 18: API Docker build + ECR push + ECS service update
+Nodes (6): code:bash (ACCOUNT=123456789012), code:bash (cd infra-cdk), code:bash (aws ecs describe-services --cluster ontology-mfg-dev-cluster), code:bash (ALB=$(aws cloudformation describe-stacks --stack-name ontolo), code:bash (git add infra-cdk/lib/compute-stack.ts), Task 18: API Docker build + ECR push + ECS service update
 
 ### Community 187 - "Community 187"
 Cohesion: 0.33
@@ -1342,7 +1342,7 @@ Nodes (4): code:ts (export type Persona = "buyer" | "engineer" | "quality" | "sc
 
 ### Community 273 - "Community 273"
 Cohesion: 0.5
-Nodes (4): code:bash (ACCOUNT=061525506239), code:bash (ALB=$(aws cloudformation describe-stacks --stack-name ontolo), code:bash (git add infra-cdk/lib/compute-stack.ts), Task 26: Web Docker build + ECR push + ECS service update
+Nodes (4): code:bash (ACCOUNT=123456789012), code:bash (ALB=$(aws cloudformation describe-stacks --stack-name ontolo), code:bash (git add infra-cdk/lib/compute-stack.ts), Task 26: Web Docker build + ECR push + ECS service update
 
 ### Community 274 - "Community 274"
 Cohesion: 0.5

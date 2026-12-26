@@ -136,9 +136,10 @@ cd web && npx vitest run          # 단위 테스트 (지도 규칙 + jsdom 화�
 cd web && npm run build           # next build
 cd web && npm run dev             # http://localhost:3000 (API 없이는 빈 상태와 오류 상태만 확인 가능)
 
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 docker build --platform linux/arm64 -f web/Dockerfile \
   --build-arg NEXT_PUBLIC_APP_VERSION=$TAG \
-  -t 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:$TAG .
+  -t $ACCOUNT.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:$TAG .
 ```
 
 ARM64 빌드가 필수다. ECS 서비스 `ontology-gcc-dev-web`은 `:latest`와 SHA 태그를 쓴다. 사이드바의 버전은 `NEXT_PUBLIC_APP_VERSION`이 있을 때만 표시한다.

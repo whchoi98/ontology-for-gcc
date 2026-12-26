@@ -35,7 +35,7 @@ Body (`query` 1–500자, `size` 1–50, 범위를 벗어나면 422):
 
 | Method | Path | 설명 |
 |--------|------|------|
-| POST | `/api/chat` | 부서 페르소나로 Claude Sonnet 5.5가 도구 10개를 호출해 답한다. SSE 스트림. |
+| POST | `/api/chat` | 부서 페르소나로 Claude Sonnet 5.6이 도구 10개를 호출해 답한다. SSE 스트림. |
 
 Body:
 ```json
@@ -68,7 +68,7 @@ Body:
 
 ## 3–14. 시나리오 C–N
 
-시나리오 C–N의 엔드포인트는 모두 `POST`이고 JSON body를 받는다. body마다 `persona_id`(선택)가 있고, 요약을 그 부서 관점으로 쓴다. 요약은 Claude Sonnet 5.5가 쓴다.
+시나리오 C–N의 엔드포인트는 모두 `POST`이고 JSON body를 받는다. body마다 `persona_id`(선택)가 있고, 요약을 그 부서 관점으로 쓴다. 요약은 Claude Sonnet 5.6이 쓴다.
 
 스트림 엔드포인트는 SSE로 `phase {name, …}`, `delta {channel, text}`(요약 글), `result`, `final`을 보낸다. 웹은 스트림 엔드포인트만 호출한다. JSON 엔드포인트는 같은 계산을 응답 하나로 돌려주며 스크립트와 이전 클라이언트용이다.
 

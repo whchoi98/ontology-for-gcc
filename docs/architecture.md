@@ -9,7 +9,7 @@
 
 ### 시스템 개요
 
-`ontology-gcc` 는 GS Caltex M&M본부 고객 온톨로지 PoC. AWS Bedrock (Sonnet 5.5 + Cohere embed-v4 + rerank-v3) 와 AgentCore (Memory + Code Interpreter) 위에서 5 부서 페르소나가 25 클래스 / 14 시나리오의 고객·주유소·약관 지식 그래프를 의미 검색·대화형 에이전트·실시간 인사이트로 탐색합니다. 멀티 런타임 모노레포 (Python FastAPI + Next.js 14 + AWS CDK) 이며 VPC 는 자매 PoC `ontology-for-retail` 의 네트워크 스택에서 임포트됩니다.
+`ontology-gcc` 는 GS Caltex M&M본부 고객 온톨로지 PoC. AWS Bedrock (Sonnet 5.6 + Cohere embed-v4 + rerank-v3) 와 AgentCore (Memory + Code Interpreter) 위에서 5 부서 페르소나가 25 클래스 / 14 시나리오의 고객·주유소·약관 지식 그래프를 의미 검색·대화형 에이전트·실시간 인사이트로 탐색합니다. 멀티 런타임 모노레포 (Python FastAPI + Next.js 16 + AWS CDK) 이며 VPC 는 자매 PoC `ontology-for-retail` 의 네트워크 스택에서 임포트됩니다.
 
 ### 레이어별 컴포넌트
 
@@ -33,7 +33,7 @@
 #### Processing / AI
 | Component | 역할 |
 |-----------|------|
-| Bedrock Sonnet 5.5 | 챗 / 인사이트 / 캠페인 ROI 리포트. `global.anthropic.claude-sonnet-5-5` cross-region. |
+| Bedrock Sonnet 5.6 | 챗 / 인사이트 / 캠페인 ROI 리포트. `global.anthropic.claude-sonnet-5-6` cross-region. |
 | Bedrock Cohere embed-v4 | 1024-dim 벡터. OpenSearch KNN 입력. |
 | Bedrock Cohere rerank-v3 | 검색 결과 reranking. 실패 시 RRF 순서 fallback. |
 | AgentCore Memory | 단기 (세션) + 장기 (사용자 namespace). |
@@ -51,7 +51,7 @@
 #### Presentation (Web)
 | Component | 역할 |
 |-----------|------|
-| Next.js 14 App Router (Node 20, Fargate ARM64) | standalone output. 14 시나리오 + objects + meta + cally popup. |
+| Next.js 16 App Router (Node 20, Fargate ARM64) | standalone output. 14 시나리오 + objects + meta + cally popup. |
 | `web/components/LayoutShell.tsx` | pathname 분기 — `/cally` 는 사이드바 없는 minimal shell. |
 | `web/components/FloatingChat.tsx` | 전역 Cally 챗봇 버튼 (Bot 아이콘 · GS navy gradient). |
 | `web/components/CytoscapeView.tsx` | 객체 탐색 1-hop 그래프 (Cytoscape.js). |
@@ -185,7 +185,7 @@
 #### Processing / AI
 | Component | Role |
 |-----------|------|
-| Bedrock Sonnet 5.5 | Chat / insights / campaign ROI reports. `global.anthropic.claude-sonnet-5-5` cross-region. |
+| Bedrock Sonnet 5.6 | Chat / insights / campaign ROI reports. `global.anthropic.claude-sonnet-5-6` cross-region. |
 | Bedrock Cohere embed-v4 | 1024-dim vectors feeding OpenSearch KNN. |
 | Bedrock Cohere rerank-v3 | Search result reranking. Falls back to RRF order on error. |
 | AgentCore Memory | Short-term (session) + long-term (user namespace). |
@@ -203,7 +203,7 @@
 #### Presentation (Web)
 | Component | Role |
 |-----------|------|
-| Next.js 14 App Router (Node 20, Fargate ARM64) | Standalone output. 14 scenarios + objects + meta + Cally popup. |
+| Next.js 16 App Router (Node 20, Fargate ARM64) | Standalone output. 14 scenarios + objects + meta + Cally popup. |
 | `web/components/LayoutShell.tsx` | Pathname branch — `/cally` renders a sidebar-less minimal shell. |
 | `web/components/FloatingChat.tsx` | Global Cally chatbot button (Bot icon, GS navy gradient). |
 | `web/components/CytoscapeView.tsx` | Object explorer 1-hop graph (Cytoscape.js). |

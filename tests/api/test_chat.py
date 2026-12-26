@@ -1,6 +1,6 @@
 """/api/chat SSE — one turn end to end, with Bedrock, memory and guardrail mocked.
 
-Covers what Claude Sonnet 5.5 changed for the loop (ADR-0023): reasoning blocks
+Covers what Claude Sonnet 5.5 and 5.6 changed for the loop (ADR-0023): reasoning blocks
 replayed unchanged, stop reasons other than ``end_turn``, and a guardrail block
 that reaches neither the model nor the memory store.
 """
@@ -81,7 +81,7 @@ def test_chat_streams_delta_and_result():
 
 
 def test_request_has_no_sampling_parameters():
-    """Sonnet 5.5 rejects temperature; the request model no longer has the field."""
+    """Sonnet 5.6 rejects temperature; the request model no longer has the field."""
     with _mocked(_text_stream('ok')) as m:
         _post({'message': 'q'})
     req = m['converse'].call_args.args[0]

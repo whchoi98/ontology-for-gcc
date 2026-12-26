@@ -14,7 +14,7 @@ AWS Bedrock + AgentCore + Neptune 위에서 한국 주유 리테일(GS칼텍스)
 
 ## Overview
 
-`ontology-gcc` is a hands-on demonstration of how a 25-class domain ontology (customers, fuel transactions, gas stations, fuel products, weather observations, campaigns, coupons, app events, surveys, etc.) can power **14 distinct** customer-analytics scenarios for GS Caltex on AWS managed AI services. The demo deploys a multi-tier application — FastAPI backend, Next.js 14 frontend, AWS CDK infrastructure (6 stacks) — that integrates Bedrock Sonnet 5.5, AgentCore Memory and Code Interpreter, Neptune openCypher, OpenSearch Serverless hybrid search, and CloudFront-fronted ECS Fargate (Graviton ARM64).
+`ontology-gcc` is a hands-on demonstration of how a 25-class domain ontology (customers, fuel transactions, gas stations, fuel products, weather observations, campaigns, coupons, app events, surveys, etc.) can power **14 distinct** customer-analytics scenarios for GS Caltex on AWS managed AI services. The demo deploys a multi-tier application — FastAPI backend, Next.js 16 frontend, AWS CDK infrastructure (6 stacks) — that integrates Bedrock Sonnet 5.6, AgentCore Memory and Code Interpreter, Neptune openCypher, OpenSearch Serverless hybrid search, and CloudFront-fronted ECS Fargate (Graviton ARM64).
 
 Scenarios span semantic search, conversational marketer agent with multi-turn memory, MD-grade insights with streaming token summaries, persona matching, customer clustering, lookalike expansion, campaign ROI simulation, station network map, compliance/term-consent guardrails, external-signal fusion, behavior-change outlier detection (PM+M 92 RON DIY · 디젤→premium 전환), payment/price/channel matrix, full customer journey timeline, and weather × fuel correlation.
 
@@ -24,7 +24,7 @@ Scenarios span semantic search, conversational marketer agent with multi-turn me
 
 - **Semantic Search (A)** — Korean natural-language queries through OpenSearch BM25 (Nori) + Cohere KNN hybrid, fused with reciprocal-rank fusion and visualized as a 1-hop knowledge subgraph. A Cohere reranker runs only when one is configured; this deployment has none and keeps the RRF order.
 - **Conversational Marketer Agent (B)** — Bedrock Converse multi-turn with 10 tool definitions, streamed via SSE with a live tool-call panel. AgentCore Memory recall is wired in the code and stays off until a memory is provisioned.
-- **MD Insights (C)** — Sonnet 5.5 streaming Korean summary plus matplotlib PNG charts with NanumGothic Korean glyphs, rendered in the API container. The AgentCore Code Interpreter is not connected in this deployment.
+- **MD Insights (C)** — Sonnet 5.6 streaming Korean summary plus matplotlib PNG charts with NanumGothic Korean glyphs, rendered in the API container. The AgentCore Code Interpreter is not connected in this deployment.
 - **Persona Match (D)** — 5-department personas (마케팅·고객전략·데이터·AI·CRM·회원사업·리테일영업) graph walk with weighted KPI scoring.
 - **Customer Clustering (E)** — sklearn KMeans 6 clusters with LLM-driven cluster labels, write-back to Cluster nodes.
 - **Lookalike Expansion (F)** — Cohere embed-v4 seed + OpenSearch KNN top-X% similarity expansion.
@@ -108,7 +108,7 @@ open https://drgcjkihqi37f.cloudfront.net
 | `NEPTUNE_ENDPOINT` | Neptune cluster writer endpoint | resolved from CDK output |
 | `OPENSEARCH_ENDPOINT` | OpenSearch Serverless collection endpoint | resolved from CDK output |
 | `OPENSEARCH_INDEX` | Vector + BM25 index name | `ontology-gcc-dev-kb-index` |
-| `BEDROCK_CHAT_MODEL_ID` | Foundation model for chat and insights | `global.anthropic.claude-sonnet-5-5` |
+| `BEDROCK_CHAT_MODEL_ID` | Foundation model for chat and insights | `global.anthropic.claude-sonnet-5-6` |
 | `GCC_SONNET_EFFORT` | Thinking depth of the chat model: `low`, `medium`, `high`, `xhigh`, `max`. Empty uses the model default (ADR-0023) | `low` |
 | `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | resolved from CDK output |
 | `BEDROCK_GUARDRAIL_ID` | Bedrock Guardrails ID | resolved from CDK output |
@@ -136,7 +136,7 @@ ontology-gcc/
 │   ├── services/         # Bedrock, Neptune, OpenSearch, AgentCore wrappers
 │   ├── middleware_auth.py # Cognito JWT verification
 │   └── Dockerfile        # Multi-purpose: API server + one-shot data loader
-├── web/                  # Next.js 14 frontend (TypeScript, ARM64)
+├── web/                  # Next.js 16 frontend (TypeScript, ARM64)
 │   ├── app/              # App Router scenarios A-N + objects + ops + meta
 │   ├── components/       # PersonaSwitch, GuidedTour, CytoscapeView, Sidebar
 │   └── lib/api-client.ts # Typed SSE + REST client
@@ -225,7 +225,7 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 ## 개요
 
-`ontology-gcc`은 25-class 도메인 온톨로지(고객, 주유 거래, 주유소, 연료 상품, 기상 관측, 캠페인, 쿠폰, 앱 행동, 설문, 약관 등)가 AWS 매니지드 AI 서비스 위에서 GS칼텍스를 위한 **14가지** 고객 분석 시나리오를 어떻게 구동하는지 보여주는 실습형 데모입니다. FastAPI 백엔드, Next.js 14 프론트엔드, AWS CDK 인프라(6 stacks)로 구성된 다층 애플리케이션이 Bedrock Sonnet 5.5, AgentCore Memory와 Code Interpreter, Neptune openCypher, OpenSearch Serverless 하이브리드 검색, CloudFront 앞단에 ECS Fargate(Graviton ARM64)를 통합합니다.
+`ontology-gcc`은 25-class 도메인 온톨로지(고객, 주유 거래, 주유소, 연료 상품, 기상 관측, 캠페인, 쿠폰, 앱 행동, 설문, 약관 등)가 AWS 매니지드 AI 서비스 위에서 GS칼텍스를 위한 **14가지** 고객 분석 시나리오를 어떻게 구동하는지 보여주는 실습형 데모입니다. FastAPI 백엔드, Next.js 16 프론트엔드, AWS CDK 인프라(6 stacks)로 구성된 다층 애플리케이션이 Bedrock Sonnet 5.6, AgentCore Memory와 Code Interpreter, Neptune openCypher, OpenSearch Serverless 하이브리드 검색, CloudFront 앞단에 ECS Fargate(Graviton ARM64)를 통합합니다.
 
 시나리오는 의미 검색, 다회차 메모리 기반 대화형 마케터 에이전트, 토큰 스트리밍 요약을 갖춘 MD급 인사이트, 페르소나 매칭, 고객 클러스터링, 룩어라이크 확장, 캠페인 ROI 시뮬레이션, 주유소 네트워크 지도, 컴플라이언스/약관 동의 가드레일, 외부 신호 융합, 행동 변화 이상치 탐지(PM+M 92 RON DIY · 디젤→premium 전환), 결제·가격·채널 매트릭스, 고객 통합 여정 timeline, 날씨 × 주유 상관 등 14개에 걸쳐 있습니다.
 
@@ -237,7 +237,7 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 - **의미 검색 (A)** — 한국어 자연어 쿼리를 OpenSearch BM25(Nori) + Cohere KNN 하이브리드로 처리하고 RRF로 융합해 1-hop 지식그래프 부분그래프와 함께 시각화합니다. Cohere reranker는 설정했을 때만 실행하며, 이 배포에는 설정이 없어 RRF 순서를 그대로 씁니다.
 - **대화형 마케터 에이전트 (B)** — Bedrock Converse 다회차 + 10개 도구 정의를 SSE로 스트리밍하며 실시간 도구 호출 패널을 보여줍니다. AgentCore Memory 회상은 코드에 연결되어 있고 메모리를 프로비저닝하기 전까지 꺼져 있습니다.
-- **MD 인사이트 (C)** — Sonnet 5.5 토큰 스트리밍 한국어 요약 + NanumGothic 한글 폰트의 matplotlib PNG 차트를 API 컨테이너에서 렌더링합니다. 이 배포에는 AgentCore Code Interpreter가 연결되어 있지 않습니다.
+- **MD 인사이트 (C)** — Sonnet 5.6 토큰 스트리밍 한국어 요약 + NanumGothic 한글 폰트의 matplotlib PNG 차트를 API 컨테이너에서 렌더링합니다. 이 배포에는 AgentCore Code Interpreter가 연결되어 있지 않습니다.
 - **페르소나 매칭 (D)** — 5개 부서 페르소나(마케팅·고객전략·데이터·AI·CRM·회원사업·리테일영업)를 대상으로 그래프 워크 + 가중 KPI 스코어링.
 - **고객 클러스터링 (E)** — sklearn KMeans 6개 클러스터 + LLM 기반 클러스터 라벨링, Cluster 노드로 결과 write-back.
 - **룩어라이크 확장 (F)** — Cohere embed-v4 시드 + OpenSearch KNN 상위 X% 유사도 확장.
@@ -321,7 +321,7 @@ open https://drgcjkihqi37f.cloudfront.net
 | `NEPTUNE_ENDPOINT` | Neptune 클러스터 writer 엔드포인트 | CDK output에서 자동 해석 |
 | `OPENSEARCH_ENDPOINT` | OpenSearch Serverless 컬렉션 엔드포인트 | CDK output에서 자동 해석 |
 | `OPENSEARCH_INDEX` | 벡터 + BM25 인덱스 이름 | `ontology-gcc-dev-kb-index` |
-| `BEDROCK_CHAT_MODEL_ID` | 채팅·인사이트용 Foundation 모델 | `global.anthropic.claude-sonnet-5-5` |
+| `BEDROCK_CHAT_MODEL_ID` | 채팅·인사이트용 Foundation 모델 | `global.anthropic.claude-sonnet-5-6` |
 | `GCC_SONNET_EFFORT` | 챗 모델의 생각 깊이: `low`, `medium`, `high`, `xhigh`, `max`. 빈 값이면 모델 기본값 (ADR-0023) | `low` |
 | `BEDROCK_KB_ID` | Bedrock Knowledge Base ID | resolved from CDK output |
 | `BEDROCK_GUARDRAIL_ID` | Bedrock Guardrails ID | resolved from CDK output |
@@ -349,7 +349,7 @@ ontology-gcc/
 │   ├── services/         # Bedrock, Neptune, OpenSearch, AgentCore 래퍼
 │   ├── middleware_auth.py # Cognito JWT 검증
 │   └── Dockerfile        # 다목적 이미지 — API 서버 + 일회성 데이터 로더
-├── web/                  # Next.js 14 프론트엔드 (TypeScript, ARM64)
+├── web/                  # Next.js 16 프론트엔드 (TypeScript, ARM64)
 │   ├── app/              # App Router 시나리오 A-N + 객체 + 운영 + 메타
 │   ├── components/       # PersonaSwitch, GuidedTour, CytoscapeView, Sidebar
 │   └── lib/api-client.ts # 타입 안전 SSE + REST 클라이언트
@@ -397,7 +397,7 @@ python3 scripts/eval_wow_queries.py
 - `GET  /api/persona-match/{cust_id}` 및 `POST /api/persona-match/batch` (시나리오 D — 5 부서 매칭)
 - `GET  /api/cluster/summary` 및 `/api/cluster/{cluster_id}/members` (시나리오 E — KMeans 6)
 - `POST /api/lookalike/expand` (시나리오 F — 룩어라이크 top-K)
-- `POST /api/campaign-roi/simulate` (시나리오 G — Sonnet 5.5 ROI 리포트)
+- `POST /api/campaign-roi/simulate` (시나리오 G — Sonnet 5.6 ROI 리포트)
 - `GET  /api/network-map/region/{sido}` 및 `/api/network-map/station/{station_id}/competitors` (시나리오 H — 권역 경쟁)
 - `POST /api/compliance/check` (시나리오 I — 약관 동의 + KFDA 용어)
 - `GET  /api/external-signal/{weather/correlate,news}` (시나리오 J — 외부 신호)

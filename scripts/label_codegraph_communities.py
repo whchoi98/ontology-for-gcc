@@ -1,5 +1,5 @@
 """Annotate graphify-out/graph.json communities with semantic Korean
-metadata via AWS Bedrock (Claude Sonnet 5.5).
+metadata via AWS Bedrock (Claude Sonnet 5.6).
 
 Replaces the simple `community_labels` map with a richer
 `community_meta` schema:
@@ -28,7 +28,7 @@ Usage:
     python3 scripts/label_codegraph_communities.py \\
         --graph web/public/codegraph/graph.json [--limit 200] [--dry-run]
 
-Re-running re-derives metadata. Claude Sonnet 5.5 takes no sampling
+Re-running re-derives metadata. Claude Sonnet 5.6 takes no sampling
 parameters, so labels can differ in wording between runs; the JSON shape is
 fixed by the prompt.
 """
@@ -46,7 +46,7 @@ from typing import Any, Dict, List
 import boto3
 
 REGION = os.environ.get("AWS_REGION", "ap-northeast-2")
-MODEL_ID = os.environ.get("BEDROCK_CHAT_MODEL_ID", "global.anthropic.claude-sonnet-5-5")
+MODEL_ID = os.environ.get("BEDROCK_CHAT_MODEL_ID", "global.anthropic.claude-sonnet-5-6")
 EFFORT = os.environ.get("GCC_SONNET_EFFORT", "low")
 
 NODES_PER_COMMUNITY_FOR_PROMPT = 15

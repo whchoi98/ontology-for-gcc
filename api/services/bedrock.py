@@ -1,9 +1,9 @@
-"""Bedrock Converse (Claude Sonnet 5.5) + Cohere embed + Cohere rerank.
+"""Bedrock Converse (Claude Sonnet 5.6) + Cohere embed + Cohere rerank.
 
 Common service for the chat router, the scenario summaries and the search
 pipeline. Use ``from api.aws_clients import session`` for region pinning.
 
-What Claude Sonnet 5.5 asks of a Converse request, encoded here (ADR-0023):
+What Claude Sonnet 5.6 asks of a Converse request, encoded here (ADR-0023):
 
 - No sampling parameters. ``temperature`` / ``topP`` / ``topK`` are rejected,
   so ``inferenceConfig`` carries ``maxTokens`` only.
@@ -11,7 +11,10 @@ What Claude Sonnet 5.5 asks of a Converse request, encoded here (ADR-0023):
   Budgets are generous (8192 by default); a small budget ends in ``max_tokens``
   before any text.
 - Depth is ``output_config.effort`` (``settings.sonnet_effort``), sent through
-  ``additionalModelRequestFields``.
+  ``additionalModelRequestFields``. Thinking itself cannot be turned off
+  (``disabled``, ``between_tools`` and ``budget_tokens`` are rejected).
+- No forced tool: ``toolChoice`` ``tool`` / ``any`` is rejected. Send the tools
+  and let the model choose (``auto``, the default).
 - A response can open with a reasoning block. Read text with ``text_of()``,
   never ``content[0]['text']``.
 - In a tool loop the reasoning blocks go back unchanged, signature included.

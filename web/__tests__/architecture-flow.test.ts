@@ -268,7 +268,7 @@ function status(over: Partial<InfraStatus> = {}): InfraStatus {
     auth: { mode: 'cognito', pool_name: 'gcc-pool', estimated_users: 2 },
     storage: { buckets: [{ role: 'synthetic-data', size_gb: 0.4, objects: 1234 }] },
     ai: {
-      chat_model: 'global.anthropic.claude-sonnet-5-5', chat_effort: 'low',
+      chat_model: 'global.anthropic.claude-sonnet-5-6', chat_effort: 'low',
       embed_model: 'global.cohere.embed-v4:0', rerank: false,
       guardrail: true, guardrail_version: 'DRAFT', knowledge_base: false, memory: false, compute: 'local',
     },
@@ -301,7 +301,7 @@ describe('architecture map: live values', () => {
 
   it('shows the models and settings the API is configured with', () => {
     const live = liveValues(status());
-    expect(live.chat).toEqual({ text: 'claude-sonnet-5-5', tone: 'muted' });
+    expect(live.chat).toEqual({ text: 'claude-sonnet-5-6', tone: 'muted' });
     expect(live.embed).toEqual({ text: 'embed-v4:0', tone: 'muted' });
     expect(live.guardrail).toEqual({ text: '버전 DRAFT', tone: 'muted' });
     expect(live.kb).toEqual({ text: '설정 없음', tone: 'muted' });

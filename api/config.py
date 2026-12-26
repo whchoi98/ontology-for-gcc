@@ -16,15 +16,15 @@ class Settings(BaseModel):
     aurora_secret_arn: str = os.environ.get("AURORA_SECRET_ARN", "")
     bedrock_guardrail_id: str = os.environ.get("BEDROCK_GUARDRAIL_ID", "356xcbgyqcpq")
     bedrock_kb_id: str = os.environ.get("BEDROCK_KB_ID", "")
-    # Chat and summaries run on Claude Sonnet 5.5 through the `global.*` cross-region
+    # Chat and summaries run on Claude Sonnet 5.6 through the `global.*` cross-region
     # inference profile (there is no apac.* profile for it). The model rejects sampling
     # parameters and thinks before it answers; `sonnet_effort` (low | medium | high |
     # xhigh | max) is the one knob. `low` keeps the silent thinking phase short, which
     # matters behind CloudFront's 30s origin read timeout. Empty = the model default
-    # (high). See ADR-0023.
-    sonnet_model: str = os.environ.get("GCC_SONNET_MODEL_ID", "global.anthropic.claude-sonnet-5-5")
+    # (medium). See ADR-0023.
+    sonnet_model: str = os.environ.get("GCC_SONNET_MODEL_ID", "global.anthropic.claude-sonnet-5-6")
     sonnet_effort: str = os.environ.get("GCC_SONNET_EFFORT", "low")
-    haiku_model: str = os.environ.get("GCC_HAIKU_MODEL_ID", "global.anthropic.claude-haiku-4-5-20251001-v1:0")
+    haiku_model: str = os.environ.get("GCC_HAIKU_MODEL_ID", "global.anthropic.claude-haiku-5-5")
     embed_model: str = os.environ.get("GCC_EMBED_MODEL_ID", "amazon.titan-embed-text-v2:0")
     rerank_model: str = os.environ.get("GCC_RERANK_MODEL_ID", "")  # not available in ap-northeast-2 — RRF-only
     # The user pool and the app client whose ID tokens this API accepts. No default:

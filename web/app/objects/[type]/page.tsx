@@ -6,7 +6,7 @@
 // descriptions and domains come from lib/ontology-meta.ts; every count on
 // this page is one the API returned.
 
-import { useEffect, useMemo, useState } from 'react';
+import { use, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { PanelRightClose, PanelRightOpen, Search as SearchIcon } from 'lucide-react';
 import { PageHeader } from '@/components/PageHeader';
@@ -136,9 +136,9 @@ function toGraph(detail: ObjectDetailResponse): { graph: CytoscapeGraph; anchorK
   };
 }
 
-// Next 14 passes route params as a plain object.
-export default function ObjectTypePage({ params }: { params: { type: string } }) {
-  const { type } = params;
+// Next 15+ passes route params as a Promise; a client page unwraps it with `use()`.
+export default function ObjectTypePage({ params }: { params: Promise<{ type: string }> }) {
+  const { type } = use(params);
   const meta = classBySlug(type);
   const typeName = meta?.ko ?? type;
   const domain = meta ? domainById(meta.domain) : UNKNOWN_DOMAIN;

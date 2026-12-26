@@ -7,7 +7,7 @@
 | Tool | Version | Why |
 |------|---------|-----|
 | Python | 3.12+ | API 백엔드 (FastAPI) |
-| Node.js | 20+ | 프론트 (Next.js 14) + CDK |
+| Node.js | 20+ | 프론트 (Next.js 16) + CDK |
 | Docker | 20+ | ARM64 멀티스테이지 빌드 |
 | AWS CLI v2 | 최신 | 배포 + ECS 운영 |
 | `cdk` | v2 | `npm install -g aws-cdk` 또는 `npx cdk` |
@@ -38,7 +38,7 @@ bash scripts/setup.sh
 
 ```bash
 # Foundation models
-BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5
+BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-6
 GCC_SONNET_EFFORT=low
 BEDROCK_EMBED_MODEL_ID=cohere.embed-v4
 BEDROCK_RERANK_MODEL_ID=cohere.rerank-v3-5:0
@@ -80,7 +80,7 @@ cd infra-cdk && npx cdk synth
 
 ```
 api/         FastAPI 서비스 (라우터 25개 + services 모듈)
-web/         Next.js 14 App Router (라우트 14 시나리오 + objects + meta + cally popup)
+web/         Next.js 16 App Router (라우트 14 시나리오 + objects + meta + cally popup)
 infra-cdk/   AWS CDK 6 스택 (network, data, compute, ai, edge, observability)
 data/        Synthetic generator + Neptune/OpenSearch 로더
 ontology/    표준 매핑 (opinet, KFDA terms, GSC internal)
@@ -126,7 +126,7 @@ aws ecs update-service \
 
 ## 8. 디버깅 팁
 
-- **Bedrock throttling** → `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5` cross-region inference profile 확인.
+- **Bedrock throttling** → `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-6` cross-region inference profile 확인.
 - **Neptune 연결 실패** → private subnet. 로컬에서 직접 못 닿음 → one-shot ECS 태스크.
 - **OpenSearch 401** → Serverless data access policy + IAM role chain 확인.
 - **CloudFront 403 / cookie invalid** → Lambda@Edge가 origin token 일치하는지 (Secrets Manager 키 회전 여부).

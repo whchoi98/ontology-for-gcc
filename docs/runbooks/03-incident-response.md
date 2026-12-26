@@ -53,7 +53,7 @@ aws logs get-log-events --log-group-name "$LG" --log-stream-name "$STREAM" \
 
 **증상**: 챗 응답 지연 또는 실패. 챗은 `log {bedrock_error: 'ThrottlingException'}` 뒤에 `result {stop_reason: 'bedrock_error'}`로 끝나고, 시나리오 스트림은 `final {ok: false, error_type: 'ThrottlingException'}`로 끝난다.
 
-**원인**: Cross-region inference profile (`global.anthropic.claude-sonnet-5-5`) 의 quota 도달.
+**원인**: Cross-region inference profile (`global.anthropic.claude-sonnet-5-6`) 의 quota 도달.
 
 **대응**:
 1. AWS Console → Bedrock → Service Quotas 확인

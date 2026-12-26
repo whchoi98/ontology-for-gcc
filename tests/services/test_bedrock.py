@@ -60,7 +60,7 @@ def test_rerank_orders_by_relevance_when_configured(monkeypatch):
         assert [d['text'] for d in out] == ['c', 'a']
 
 
-# ---- Claude Sonnet 5.5 request and response shape (ADR-0023) ----------------
+# ---- Claude Sonnet 5.6 request and response shape (ADR-0023) ----------------
 
 from api.services import bedrock as bedrock_mod
 from api.services.bedrock import (
@@ -78,25 +78,25 @@ def test_request_carries_no_sampling_parameters():
 
 def test_effort_is_sent_as_output_config():
     # The uppercase names on Settings are read-only properties; patch the fields.
-    sonnet = 'global.anthropic.claude-sonnet-5-5'
+    sonnet = 'global.anthropic.claude-sonnet-5-6'
     with patch.object(bedrock_mod.settings, 'sonnet_effort', 'low'):
         default = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet))
         override = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet, effort='high'))
     with patch.object(bedrock_mod.settings, 'sonnet_effort', ''):
         model_default = _kwargs(ConverseRequest(system='s', messages=_MSG, model_id=sonnet))
-    assert default['modelId'] == 'global.anthropic.claude-sonnet-5-5'
+    assert default['modelId'] == 'global.anthropic.claude-sonnet-5-6'
     assert default['additionalModelRequestFields'] == {'output_config': {'effort': 'low'}}
     assert override['additionalModelRequestFields'] == {'output_config': {'effort': 'high'}}
     # empty effort = the model's own default: the field is not sent
     assert 'additionalModelRequestFields' not in model_default
 
 
-def test_chat_model_defaults_to_sonnet_5_5(monkeypatch):
+def test_chat_model_defaults_to_sonnet_5_6(monkeypatch):
     import os
     monkeypatch.delenv('BEDROCK_CHAT_MODEL_ID', raising=False)
     assert bedrock_mod.settings.BEDROCK_CHAT_MODEL_ID == bedrock_mod.settings.sonnet_model
     if 'GCC_SONNET_MODEL_ID' not in os.environ:
-        assert bedrock_mod.settings.sonnet_model == 'global.anthropic.claude-sonnet-5-5'
+        assert bedrock_mod.settings.sonnet_model == 'global.anthropic.claude-sonnet-5-6'
 
 
 def test_effort_is_left_out_for_models_that_reject_it():
@@ -106,8 +106,16 @@ def test_effort_is_left_out_for_models_that_reject_it():
     assert 'additionalModelRequestFields' not in kw
 
 
+def test_effort_is_sent_to_haiku_5_5():
+    kw = _kwargs(ConverseRequest(
+        system='s', messages=_MSG, model_id='global.anthropic.claude-haiku-5-5', effort='low',
+    ))
+    assert kw['additionalModelRequestFields'] == {'output_config': {'effort': 'low'}}
+
+
 def test_tool_specs_become_tool_config():
     specs = [{'toolSpec': {'name': 't', 'description': 'd', 'inputSchema': {'json': {'type': 'object'}}}}]
+    # No `toolChoice`: Sonnet 5.6 answers a forced tool with a 400.
     assert _kwargs(ConverseRequest(system='s', messages=_MSG, tool_specs=specs))['toolConfig'] == {'tools': specs}
     assert 'toolConfig' not in _kwargs(ConverseRequest(system='s', messages=_MSG))
 
@@ -165,6 +173,22 @@ def test_streamed_message_rebuilds_blocks_in_stream_order():
         {'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup', 'input': {'q': 'x'}}},
         {'toolUse': {'toolUseId': 't2', 'name': 'memory_recall', 'input': {}}},
     ]
+
+
+def test_installed_botocore_reads_and_sends_reasoning_blocks():
+    """botocore 1.36 does not know `reasoningContent`: it drops the deltas (SDK_UNKNOWN_MEMBER),
+    so the tool loop would replay the assistant message without its reasoning."""
+    from botocore.session import get_session
+    from botocore.validate import ParamValidator
+
+    model = get_session().get_service_model('bedrock-runtime')
+    assert 'reasoningContent' in model.shape_for('ContentBlockDelta').members
+    replay = {'role': 'assistant', 'content': [
+        {'reasoningContent': {'reasoningText': {'text': '', 'signature': 'SIG'}}},
+        {'toolUse': {'toolUseId': 't1', 'name': 'kb_lookup', 'input': {}}},
+    ]}
+    report = ParamValidator().validate(replay, model.shape_for('Message'))
+    assert not report.has_errors(), report.generate_report()
 
 
 def test_streamed_message_keeps_redacted_reasoning_bytes():

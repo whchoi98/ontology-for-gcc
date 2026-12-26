@@ -1,6 +1,6 @@
 """공통 인사이트 요약 helper — 모든 시나리오 페이지의 5섹션 markdown 생성.
 
-모델은 `settings.BEDROCK_CHAT_MODEL_ID` (Claude Sonnet 5.5, ADR-0023). 답하기 전의
+모델은 `settings.BEDROCK_CHAT_MODEL_ID` (Claude Sonnet 5.6, ADR-0023). 답하기 전의
 thinking 도 max_tokens 에 포함되므로 예산은 넉넉하게 둔다 (sync 4096 / stream 8192).
 예산이 작으면 본문이 나오기 전에 stop_reason=max_tokens 로 끝난다. 길이는 프롬프트
 ("각 섹션 2-3문장") 가 정하고, max_tokens 는 상한일 뿐이다.

@@ -32,8 +32,8 @@ api/
 
 ## 주요 설계 결정
 
-- 모든 챗·인사이트 Converse 콜은 **Claude Sonnet 5.5** (`BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`, ADR-0023). Haiku로 silent downgrade 금지.
-- **Sonnet 5.5 호출 규칙은 `services/bedrock.py` 한 곳**: `temperature` 등 sampling 파라미터를 보내지 않는다(거부됨). 생각 토큰이 `maxTokens`에 포함되므로 예산을 크게 잡는다. 깊이는 `GCC_SONNET_EFFORT`(기본 `low`). 응답 글은 `text_of()` / `stream_text()`로 읽고 `content[0]['text']`로 읽지 않는다. 도구 루프는 `StreamedMessage.content()`를 그대로 다음 라운드에 보낸다(reasoning 블록 포함). `end_turn`이 아닌 종료는 `stop_reason` / `stop_note()`로 전달한다.
+- 모든 챗·인사이트 Converse 콜은 **Claude Sonnet 5.6** (`BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-6`, ADR-0023). Haiku로 silent downgrade 금지.
+- **Sonnet 5.6 호출 규칙은 `services/bedrock.py` 한 곳**: `temperature` 등 sampling 파라미터와 강제 `toolChoice`를 보내지 않는다(거부됨). boto3는 `reasoningContent`를 아는 버전이어야 한다(1.36은 이 블록을 버린다). 생각 토큰이 `maxTokens`에 포함되므로 예산을 크게 잡는다. 깊이는 `GCC_SONNET_EFFORT`(기본 `low`). 응답 글은 `text_of()` / `stream_text()`로 읽고 `content[0]['text']`로 읽지 않는다. 도구 루프는 `StreamedMessage.content()`를 그대로 다음 라운드에 보낸다(reasoning 블록 포함). `end_turn`이 아닌 종료는 `stop_reason` / `stop_note()`로 전달한다.
 - **입력 길이**: 자유 입력 필드는 `Field(max_length=…)`를 갖는다(`MESSAGE_MAX_CHARS`, `QUERY_MAX_CHARS`). 값을 바꾸면 `web/lib/input-limits.ts`도 함께 고친다(`tests/api/test_web_contract.py`).
 - **SSE 오류**: `stream_phases`의 실패 `final`은 고정 문장과 `error_type`만 보낸다. 예외 원문은 로그에만 남긴다.
 - 리랭커는 **Cohere rerank-v3** cross-region inference profile. `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN`이 없으면 호출하지 않고 RRF 순서를 그대로 쓴다(이 배포는 설정이 없다). 실패 시 RRF 순서로 graceful degrade.

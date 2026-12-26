@@ -91,7 +91,7 @@ export const NODES: MapNode[] = [
     source: ['infra-cdk/lib/compute-stack.ts'],
   },
   {
-    id: 'web', title: 'web', sub: 'Next.js 14', x: 510, y: ROW.r1, w: 156, h: H,
+    id: 'web', title: 'web', sub: 'Next.js 16', x: 510, y: ROW.r1, w: 156, h: H,
     does: '화면(HTML, JS)을 제공하는 ECS 서비스입니다. 데이터는 브라우저가 api에서 직접 받습니다.',
     source: ['web/', 'infra-cdk/lib/compute-stack.ts'],
   },

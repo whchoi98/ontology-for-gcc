@@ -1,6 +1,6 @@
-# web/ — Next.js 14 프론트엔드
+# web/ — Next.js 16 프론트엔드
 
-> Next.js 14 App Router + React 18 + Tailwind CSS 3. Node 20, Fargate ARM64, standalone output.
+> Next.js 16 App Router + React 19 + Tailwind CSS 3. Node 20, Fargate ARM64, standalone output.
 > GS칼텍스 M&M본부 5개 부서가 25 클래스 고객 온톨로지를 14개 시나리오(A–N)로 보는 데모 콘솔.
 
 ## 모듈 역할
@@ -120,6 +120,8 @@ web/
 - **Markdown** — 챗과 요약 답변은 `<MarkdownView />`로만 렌더한다.
 - **chrome 분기** — 사이드바, 전역 컨트롤, FloatingChat을 그릴지는 `LayoutShell`만 정한다. `/cally`는 chrome이 없어야 한다(iframe 안에 사이드바가 중첩된다).
 - **클라이언트 컴포넌트** — 훅이나 이벤트가 필요한 파일만 `'use client'`.
+- **route `params`는 Promise다** (Next.js 15부터) — 클라이언트 페이지는 `const { type } = use(params)`로 읽는다(`app/objects/[type]/page.tsx`, `app/ops/[area]/page.tsx`).
+- **`tsconfig.json`의 `jsx`와 `next-env.d.ts`는 Next.js가 고친다** — 손으로 고치지 않고 `next build` 뒤의 상태를 커밋한다(`next dev`는 다른 경로를 적는다). 번들러는 Turbopack이다. `next.config.js`에 `webpack()`을 추가하면 빌드가 실패한다.
 
 ## Tailwind 3 주의
 
@@ -133,6 +135,7 @@ web/
 ```bash
 cd web && npx tsc --noEmit        # 타입 검사 — 깨끗해야 함
 cd web && npx vitest run          # 단위 테스트 (지도 규칙 + jsdom 화면 동작)
+cd web && npm run lint            # eslint . (flat config — Next.js 16에는 `next lint`가 없다)
 cd web && npm run build           # next build
 cd web && npm run dev             # http://localhost:3000 (API 없이는 빈 상태와 오류 상태만 확인 가능)
 
@@ -144,7 +147,7 @@ docker build --platform linux/arm64 -f web/Dockerfile \
 
 ARM64 빌드가 필수다. ECS 서비스 `ontology-gcc-dev-web`은 `:latest`와 SHA 태그를 쓴다. 사이드바의 버전은 `NEXT_PUBLIC_APP_VERSION`이 있을 때만 표시한다.
 
-의존성은 `npm ci --legacy-peer-deps`로 설치한다. lock 파일에 eslint 9와 `eslint-config-next` 14의 peer 충돌이 있어 옵션 없는 `npm ci`는 실패한다(Dockerfile과 CI도 같은 옵션을 쓴다). 이미지는 `node` 사용자로 실행한다.
+의존성은 `npm ci`로 설치한다(Dockerfile과 CI도 같다). `react-simple-maps` 3.0.0은 peer 범위가 React 18까지라서 `package.json`의 `overrides`가 이 앱의 React 19로 맞춘다. 쓰는 것은 `forwardRef`와 `propTypes`뿐이라 React 19에서 동작한다. 이미지는 `node` 사용자로 실행한다.
 
 빌드 컨텍스트는 저장소 루트다. 무엇을 컨텍스트에서 뺄지는 `web/Dockerfile.dockerignore`가 정한다(`web/.dockerignore`는 루트 컨텍스트에서 읽히지 않아 삭제했다). 호스트의 `node_modules`와 `.next`는 이미지에 들어가지 않고, 이미지 안에서 `npm ci`와 `next build`를 실행한다.
 

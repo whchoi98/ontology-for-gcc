@@ -38,10 +38,10 @@ jobs:
       matrix:
         workspace: [web, infra-cdk]
         include:
-          # web/Dockerfile installs the same way: eslint 9 next to
-          # eslint-config-next 14 is a peer conflict a plain `npm ci` refuses.
+          # web/Dockerfile installs the same way. The react-simple-maps peer
+          # range (React <= 18) is settled by `overrides` in web/package.json.
           - workspace: web
-            install: npm ci --legacy-peer-deps
+            install: npm ci
           - workspace: infra-cdk
             install: npm ci
     steps:

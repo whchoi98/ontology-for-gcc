@@ -26,7 +26,7 @@ const STATUS: InfraStatus = {
   auth: { mode: 'demo_public', error: 'not_configured' },
   storage: { buckets: [] },
   ai: {
-    chat_model: 'global.anthropic.claude-sonnet-5-5', chat_effort: 'low', embed_model: 'global.cohere.embed-v4:0',
+    chat_model: 'global.anthropic.claude-sonnet-5-6', chat_effort: 'low', embed_model: 'global.cohere.embed-v4:0',
     rerank: false, guardrail: true, guardrail_version: 'DRAFT', knowledge_base: false, memory: false, compute: 'local',
   },
 };
@@ -78,7 +78,7 @@ describe('/ops/architecture', () => {
     await render();
     expect(host.querySelector('[data-node="api"]')?.textContent).toContain('태스크 2 / 2');
     expect(host.querySelector('[data-node="cognito"]')?.textContent).toContain('공개 데모 모드');
-    expect(host.querySelector('[data-node="chat"]')?.textContent).toContain('claude-sonnet-5-5');
+    expect(host.querySelector('[data-node="chat"]')?.textContent).toContain('claude-sonnet-5-6');
   });
 
   it('shows one step: its line moves, the rest is dimmed', async () => {

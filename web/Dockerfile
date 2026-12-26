@@ -1,7 +1,7 @@
 FROM --platform=linux/arm64 public.ecr.aws/docker/library/node:20-slim AS deps
 WORKDIR /app
 COPY web/package*.json ./
-RUN npm ci --legacy-peer-deps
+RUN npm ci
 
 FROM --platform=linux/arm64 public.ecr.aws/docker/library/node:20-slim AS build
 WORKDIR /app

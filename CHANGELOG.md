@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] — 2026-12-26
+
+### Changed
+- **Chat and summaries run on Claude Sonnet 5.6**, and the Haiku default moves from 4.5 to 5.5 (`api/config.py`, CDK, `.env.example`). The request rules of ADR-0023 still hold. The codegraph labeller and the synthetic-data helper no longer send `temperature` or a forced tool, which these models reject.
+- **챗과 요약 모델을 Claude Sonnet 5.6으로 전환**하고 Haiku 기본값을 4.5에서 5.5로 바꿨다(`api/config.py`, CDK, `.env.example`). ADR-0023의 요청 규칙은 그대로다. codegraph 라벨러와 합성 데이터 헬퍼는 두 모델이 거부하는 `temperature`와 강제 도구 호출을 보내지 않는다.
+- **Next.js 14 → 16.5.3, React 18 → 19.3.1**: route `params` are read with `use()`, `npm run lint` runs ESLint directly, and the web workspace installs with plain `npm ci`.
+- **Next.js 14 → 16.5.3, React 18 → 19.3.1**: route `params`를 `use()`로 읽고, `npm run lint`가 ESLint를 직접 실행하며, web 워크스페이스를 옵션 없는 `npm ci`로 설치한다.
+
+### Fixed
+- **The API image dropped the model's reasoning blocks**: boto3 1.36.0 does not know `reasoningContent`, so the chat tool loop sent the assistant message back without them. boto3 and botocore are pinned to 1.44.23, and a test checks the installed version.
+- **API 이미지가 모델의 reasoning 블록을 버리던 문제**: boto3 1.36.0이 `reasoningContent`를 몰라서 챗 도구 루프가 이 블록 없이 assistant 메시지를 돌려보냈다. boto3와 botocore를 1.44.23으로 고정했고, 설치된 버전을 테스트로 확인한다.
+
 ## [Unreleased] — 2026-12-15
 
 Applies to this repo what the sister demo `ontology-for-mfg` received on 2026-12-14 and 12-15: an architecture page, a data-store page, a status page that shows only what it read, and the fixes found while comparing the two. Deployed on 2026-12-16: the API and web images as `ui-unslop-0360ebf`, then the compute and edge stacks through drift-aware change sets (Runbook 01, step 5b).

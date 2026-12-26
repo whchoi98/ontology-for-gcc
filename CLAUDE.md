@@ -4,7 +4,7 @@ Project memory for Claude Code. This file is auto-loaded into every session and 
 
 ## Project
 
-`ontology-gcc` is a 30–60 minute proof-of-concept demo for a GS Caltex (GSC) M&M본부 customer ontology that powers **14 wow scenarios (A–N)** on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 14 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task.
+`ontology-gcc` is a 30–60 minute proof-of-concept demo for a GS Caltex (GSC) M&M본부 customer ontology that powers **14 wow scenarios (A–N)** on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 16 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task.
 
 Custom domain (manual post-deploy): `https://gcc.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Legacy alias `gcc-ontology.whchoi.net` 도 CORS 에서 허용 (ADR-0009). Demo users: `admin@whchoi.net` / `demo@whchoi.net` (비밀번호는 저장소에 적지 않는다).
 
@@ -33,10 +33,10 @@ A search · B chat (Cally) · C insights · D persona-match · E cluster · F lo
 | Backend runtime | Python 3.12 on Fargate ARM64 |
 | Backend framework | FastAPI + Pydantic v2 + uvicorn |
 | Frontend runtime | Node.js 20 on Fargate ARM64 |
-| Frontend framework | Next.js 14 App Router (standalone output) + React 18 + Tailwind |
+| Frontend framework | Next.js 16 App Router (standalone output) + React 19 + Tailwind |
 | Graph DB | Amazon Neptune (openCypher endpoint) |
 | Search | OpenSearch Serverless (Nori BM25 + Cohere KNN, RRF fusion) |
-| Foundation models | Bedrock Claude Sonnet 5.5 for chat/insights (effort `low`, ADR-0023), Cohere embed-v4 for vectors, Cohere rerank-v3 |
+| Foundation models | Bedrock Claude Sonnet 5.6 for chat/insights (effort `low`, ADR-0023), Cohere embed-v4 for vectors, Cohere rerank-v3 |
 | Memory | AgentCore Memory (short-term session + long-term user namespaces) — wired in code, off until a memory is provisioned (AiStack exports a placeholder id) |
 | Sandbox | Not connected in this deployment — charts (matplotlib + NanumGothic) and clustering run in the API container; `services/code_interpreter.py` is the one file to connect an AgentCore Code Interpreter |
 | Maps | react-simple-maps + d3-geo + Korean sido GeoJSON (KOSTAT 행정구역코드) |
@@ -75,7 +75,7 @@ ontology-gcc/
 │   ├── middleware_auth.py Cognito JWT verification
 │   ├── aws_clients.py    boto3 client factories (cached)
 │   └── Dockerfile        Single image used as both API server and one-shot loader
-├── web/                  Next.js 14 App Router frontend
+├── web/                  Next.js 16 App Router frontend
 │   ├── app/              Routes for scenarios A-N + objects + ops (architecture, resources, stores, live areas) + meta + cally + codegraph
 │   ├── components/       PersonaSwitch, GuidedTour, CytoscapeView, Sidebar, ArchitectureFlow, OpsParts, SchemaViews
 │   ├── __tests__/        vitest — architecture map rules + page interactions (jsdom)
@@ -161,8 +161,8 @@ python -m compileall -q api data scripts   # AST validation (also a CI job)
 
 ### Models
 
-- All chat and insights Bedrock Converse calls use Claude Sonnet 5.5 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-5`). Do not silently downgrade to Haiku.
-- Sonnet 5.5 rules, all encoded in `api/services/bedrock.py` (ADR-0023): no sampling parameters (`temperature` is rejected); thinking counts toward `maxTokens`, so budgets are large; depth is `GCC_SONNET_EFFORT` (default `low`, keeps the first token inside CloudFront's 30s origin read timeout); read text with `text_of()` / `stream_text()`, never `content[0]['text']`; in a tool loop append `StreamedMessage.content()` unchanged (reasoning blocks included); a turn can end with `refusal` or `max_tokens` — pass `stop_reason` on.
+- All chat and insights Bedrock Converse calls use Claude Sonnet 5.6 (env var `BEDROCK_CHAT_MODEL_ID=global.anthropic.claude-sonnet-5-6`). Do not silently downgrade to Haiku.
+- Sonnet 5.6 rules, all encoded in `api/services/bedrock.py` (ADR-0023): no sampling parameters (`temperature` is rejected) and no forced `toolChoice`; thinking counts toward `maxTokens`, so budgets are large; depth is `GCC_SONNET_EFFORT` (default `low`, keeps the first token inside CloudFront's 30s origin read timeout); read text with `text_of()` / `stream_text()`, never `content[0]['text']`; in a tool loop append `StreamedMessage.content()` unchanged (reasoning blocks included); a turn can end with `refusal` or `max_tokens` — pass `stop_reason` on.
 - Reranker is Cohere `rerank-v3` via cross-region inference profile, called only when `BEDROCK_RERANKER_INFERENCE_PROFILE_ARN` is set (this deployment has none and keeps the RRF order). Falls back to RRF order on any error.
 
 ### Infrastructure

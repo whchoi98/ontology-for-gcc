@@ -6,7 +6,7 @@
 // endpoint returns. The load hook, the toolbar and the number helpers are
 // shared with the other ops pages (components/OpsParts.tsx).
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, use, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 
@@ -35,9 +35,10 @@ function isArea(area: string): area is AreaId {
   return Object.prototype.hasOwnProperty.call(AREAS, area);
 }
 
-// Next 14: `params` is a plain object.
-export default function OpsAreaPage({ params }: { params: { area: string } }) {
-  const area = isArea(params.area) ? params.area : null;
+// Next 15+ passes route params as a Promise; a client page unwraps it with `use()`.
+export default function OpsAreaPage({ params }: { params: Promise<{ area: string }> }) {
+  const { area: slug } = use(params);
+  const area = isArea(slug) ? slug : null;
   return (
     <div className="flex min-h-full flex-col">
       <PageHeader title={area ? AREAS[area].title : '운영 콘솔'} meta={area ? AREAS[area].meta : undefined} />
@@ -47,7 +48,7 @@ export default function OpsAreaPage({ params }: { params: { area: string } }) {
         {area === 'memory' && <MemoryView />}
         {area === 'eval' && <EvalView />}
         {area === 'trace' && <TraceView />}
-        {!area && <UnknownArea name={params.area} />}
+        {!area && <UnknownArea name={slug} />}
       </div>
     </div>
   );

@@ -143,7 +143,7 @@ aws elbv2 describe-target-health \
 
 ### 6d. CloudFront 도메인 smoke
 
-브라우저에서 https://gcc.whchoi.net 접속 → 로그인 ([demo@whchoi.net](mailto:demo@whchoi.net) / `!234Qwer`) → 홈 화면 + 사이드바 버전 표시 → Cally 챗봇 동작 확인.
+브라우저에서 https://gcc.whchoi.net 접속 → 로그인 ([demo@whchoi.net](mailto:demo@whchoi.net) / `<DEMO_PASSWORD>`) → 홈 화면 + 사이드바 버전 표시 → Cally 챗봇 동작 확인.
 
 ### 6e. wow-query eval (선택, 5분)
 

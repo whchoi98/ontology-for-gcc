@@ -67,7 +67,7 @@
 | D6 | 청중·길이 | 혼합 단일 세션, **60분**, 평균 5분/시나리오 |
 | D7 | 빌드 접근 | mfg-rich 22-class ontology, 풀 표준 스택 (JEDEC/IPC/AEC-Q/IATF/ISO 26262/REACH/RoHS/CBAM/IRA/USMCA), 빌드 8–10주 |
 | D8 | 인프라 공유 | retail의 기존 VPC (`10.20.0.0/16`) · Subnets · NAT GW · 6 VPC Endpoints · Route 53 hosted zone 공유. mfg는 SG·ALB·데이터·인증·컴퓨트·엣지 모두 신규 |
-| D9 | Cognito 시드 | `admin@whchoi.net` (admin 그룹) / `demo@whchoi.net` (페르소나 5명 시연용). PW `!234Qwer` 영구 고정 |
+| D9 | Cognito 시드 | `admin@whchoi.net` (admin 그룹) / `demo@whchoi.net` (페르소나 5명 시연용). PW `<DEMO_PASSWORD>` 영구 고정 |
 
 **Why (가상 회사 AMZN Tech 추상화 이유):**
 LG 1차 영업 + 삼성·SK·소니·Whirlpool 재사용을 단일 빌드로 충족. NDA 회피하면서 LG 임원에게는 hi-tech 종합제조 도메인 친근감을 유지 (제품 라인 5종이 실제 LG 사업부 1:1 대응이라 인지 부담 낮음).
@@ -226,7 +226,7 @@ Health checks:
 | Lambda@Edge | **us-east-1** | Viewer Request: Cognito JWT 쿠키 검증, 미인증 시 Cognito Hosted UI로 302 |
 | Cognito User Pool | ap-northeast-2 | admin-managed users, self-signup off, 그룹: `buyer`/`engineer`/`quality`/`scm`/`plant`/`admin` |
 | Cognito Hosted UI | ap-northeast-2 | 한국어 라벨 |
-| 시드 사용자 | – | `admin@whchoi.net` (admin), `demo@whchoi.net` (페르소나 5명 시연용). PW `!234Qwer` 영구 |
+| 시드 사용자 | – | `admin@whchoi.net` (admin), `demo@whchoi.net` (페르소나 5명 시연용). PW `<DEMO_PASSWORD>` 영구 |
 | WAF (선택) | global (CF) | rate limit (분당 IP당 100), Geo (KR + 화이트리스트), AWS Managed Common Rules |
 
 ### 6.2 Compute (mfg 신규)
@@ -648,7 +648,7 @@ retail의 `ontology-retail-dev-*` 패턴과 1:1 대응 → 자원 충돌 없음.
 |---|---|
 | 인증 | Cognito User Pool (mfg 전용, Seoul), admin-managed users, self-signup off, MFA optional, 그룹: `buyer/engineer/quality/scm/plant/admin` |
 | 인가 | Lambda@Edge JWT 쿠키 검증 + API 측 Bearer 검증 + 그룹별 라우트 가드 (`/(quality)/*`는 quality+admin only) |
-| 시드 사용자 | `admin@whchoi.net` (admin 그룹) / `demo@whchoi.net` (buyer 기본 그룹, 시연 시 PersonaSwitch로 5 페르소나 모두 접근). PW `!234Qwer` 영구 |
+| 시드 사용자 | `admin@whchoi.net` (admin 그룹) / `demo@whchoi.net` (buyer 기본 그룹, 시연 시 PersonaSwitch로 5 페르소나 모두 접근). PW `<DEMO_PASSWORD>` 영구 |
 | 암호화 (rest) | KMS CMK 5개: S3 / Aurora / Neptune / OpenSearch / CloudWatch Logs (`ontology-mfg-dev-*-key`, retail 키와 분리) |
 | 암호화 (transit) | CF↔ALB HTTPS. ALB→Fargate 내부 HTTP (VPC private) — 데모 허용. 운영 격상 시 ACM Private CA로 mTLS |
 | **PII / IP / 기밀 (mfg 4 Guardrails 토픽)** | ① **IP 기밀** — BOM 좌표·협력사 단가 비공개 정보 마스킹. ② **경쟁사 비방** — 삼성/소니/Whirlpool 부정 표현 차단. ③ **규제 위반 권유** — REACH-SVHC/RoHS 위반 부품을 추천하는 응답 차단. ④ **유해 화학물질** — CMR 1A/1B 등급 화학물질을 안전 정보 없이 안내하는 응답 차단 |
@@ -774,7 +774,7 @@ retail의 trace ring buffer 패턴 그대로. 우측 백엔드 로그 패널에 
 | 8D 자동 작성이 일반 LLM 응답처럼 느껴짐 | 중 | J 시나리오 wow ↓ | 8D 8단계 (D1팀구성~D8공유) 명시 템플릿 강제, RootCause 노드 그래프 동시 시각화, 사전 시연 데이터 1건 (`INC-2026-0412`) 튜닝 |
 | Telemetry 시계열 5K센서 OpenSearch 비용 | 낮 | 비용 폭증 | 데모 12개월 한정, Hot 1주 + Warm 4주 + Cold S3, 시연은 hot 1주만 노출 |
 | retail VPC 공유로 인한 SG/route 충돌 | 낮 | retail 영업 데모 차질 | mfg SG는 별도 prefix `mfg-*`, retail SG 미변경. CDK `addIngressRule` idempotent. 사전 retail 데모 회귀 1회 |
-| 시드 비밀번호 `!234Qwer` 영업 노출 | 낮 | 데모 계정 탈취 | 데모 환경 전용, prod 격상 시 폐기 + Secrets Manager로 회전, 시연 후 IP 기반 access 제한 옵션 |
+| 시드 비밀번호 `<DEMO_PASSWORD>` 영업 노출 | 낮 | 데모 계정 탈취 | 데모 환경 전용, prod 격상 시 폐기 + Secrets Manager로 회전, 시연 후 IP 기반 access 제한 옵션 |
 | Compliance 엔진 false positive (정상 부품을 차단) | 중 | E 시나리오 신뢰 ↓ | RoHS/REACH 룰 deterministic 코드 (LLM 미사용), Substance/Regulation 매핑 인간 검수 1회 |
 | Magna ePT JV 공개 정보 부족 → 시연 데이터 빈약 | 중 | 5번째 라인 모호 | LG Magna e-Powertrain 공개 IR + 모터/인버터/감속기 일반 사양 기반 합성, "JV 구조" 자체는 D9 footnote 처리 |
 
@@ -858,7 +858,7 @@ retail의 trace ring buffer 패턴 그대로. 우측 백엔드 로그 패널에 
 | BOM depth 기본값 | 3 hop (Product → Module → Component → RawMaterial) | 깊은 traversal 시 응답 ↑ |
 | Telemetry hot 보존 | OpenSearch 1주 + Warm 4주 + Cold S3 | 비용 / 시연 가용성 트레이드오프 |
 | Magna ePT JV 시연 비중 | 5 라인 중 1개로 동등 비중 | 빈약 시 4 라인 + Magna footnote 옵션 |
-| 시드 비밀번호 회전 | 데모 환경 영구 `!234Qwer` | 운영 격상 시 Secrets Manager 회전 |
+| 시드 비밀번호 회전 | 데모 환경 영구 `<DEMO_PASSWORD>` | 운영 격상 시 Secrets Manager 회전 |
 | 8D 시연 데이터 | `INC-2026-0412 BGA 솔더볼 균열` 1건 사전 튜닝 | 추가 인시던트는 합성 baseline |
 | H lane reroute 트리거 | 시연자 수동 버튼 (`Trigger IRA`) | 자동 시뮬레이션은 follow-up |
 

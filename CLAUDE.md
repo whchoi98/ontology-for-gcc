@@ -6,7 +6,7 @@ Project memory for Claude Code. This file is auto-loaded into every session and 
 
 `ontology-gcc` is a 30–60 minute proof-of-concept demo for a GS Caltex (GSC) M&M본부 customer ontology that powers **14 wow scenarios (A–N)** on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 14 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task.
 
-Custom domain (manual post-deploy): `https://gcc.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Legacy alias `gcc-ontology.whchoi.net` 도 CORS 에서 허용 (ADR-0009). Demo users: `admin@whchoi.net` / `demo@whchoi.net` (PW `!234Qwer`).
+Custom domain (manual post-deploy): `https://gcc.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Legacy alias `gcc-ontology.whchoi.net` 도 CORS 에서 허용 (ADR-0009). Demo users: `admin@whchoi.net` / `demo@whchoi.net` (비밀번호는 저장소에 적지 않는다).
 
 The five-department spine (마케팅 / 고객전략 / 데이터·AI / CRM·회원사업 / 리테일영업) drives every demo path. **14 시나리오 A-N** plus the knowledge-graph object explorer (**25 classes**) must remain coherent for the same persona context.
 

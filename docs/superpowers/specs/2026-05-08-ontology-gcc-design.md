@@ -459,7 +459,7 @@ OQ3. **harness-eval ADR 0005** — Bulk Loader IAM 보안 감사 ADR을 사전 �
 **인프라**
 - [ ] `cdk deploy --all`이 retail이 배포된 동일 계정·리전에서 6 stacks 모두 성공 (도메인 없이, `*.cloudfront.net` URL).
 - [ ] retail VPC import 검증: gcc Neptune이 retail의 isolated subnet에서 동작.
-- [ ] `https://<gcc-cf>.cloudfront.net`에 데모 사용자(`admin@whchoi.net`/`demo@whchoi.net`/`!234Qwer`) 로그인 가능.
+- [ ] `https://<gcc-cf>.cloudfront.net`에 데모 사용자(`admin@whchoi.net`/`demo@whchoi.net`/`<DEMO_PASSWORD>`) 로그인 가능.
 
 **데이터**
 - [ ] `aws ecs run-task ... data.load`로 ~1.4M 노드 + ~4M 엣지 적재 완료, Neptune 카운트 일치.

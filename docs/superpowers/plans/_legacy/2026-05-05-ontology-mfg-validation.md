@@ -13,7 +13,7 @@
 **Live endpoints (post-Plan 2):**
 - App: `https://mfg-ontology.whchoi.net`
 - API: `https://mfg-ontology.whchoi.net/api/*`
-- Cognito demo: `demo@whchoi.net` / `!234Qwer`
+- Cognito demo: `demo@whchoi.net` / `<DEMO_PASSWORD>`
 - Dashboard: `ontology-mfg-dev-demo-health` in CloudWatch (ap-northeast-2)
 
 ---
@@ -340,7 +340,7 @@ export default defineConfig({
 import { test, expect } from "@playwright/test";
 
 const COG_USER = "demo@whchoi.net";
-const COG_PASS = "!234Qwer";
+const COG_PASS = "<DEMO_PASSWORD>";
 
 test.describe("60-min demo flow", () => {
   test.beforeEach(async ({ page }) => {
@@ -508,7 +508,7 @@ git commit -m "test(coexistence): retail demo unaffected by mfg deploy + load"
 ## T-30분 전
 - [ ] CloudWatch Dashboard `ontology-mfg-dev-demo-health` 정상 (모든 알람 OK 상태)
 - [ ] retail 데모 https://retail-ontology.whchoi.net/ 정상 응답 (200/302)
-- [ ] mfg 데모 https://mfg-ontology.whchoi.net/ 로그인 가능 (demo@whchoi.net / !234Qwer)
+- [ ] mfg 데모 https://mfg-ontology.whchoi.net/ 로그인 가능 (demo@whchoi.net / <DEMO_PASSWORD>)
 - [ ] Bedrock 모델 access — InvokeModel 1건 테스트 (ap-northeast-2)
 - [ ] AgentCore Memory namespace `mfg` 응답 정상
 - [ ] Guardrail `356xcbgyqcpq` DRAFT 버전 활성
@@ -588,7 +588,7 @@ git commit -m "test(rehearsal): 3 dry-runs of 60-min demo flow with timing logs"
 **Plans:** Plan 1 (Foundation) ✓, Plan 2 (Application) ✓, Plan 3 (Validation) ✓
 
 ## Live URLs
-- App: https://mfg-ontology.whchoi.net (Cognito demo@whchoi.net / !234Qwer)
+- App: https://mfg-ontology.whchoi.net (Cognito demo@whchoi.net / <DEMO_PASSWORD>)
 - Dashboard: https://ap-northeast-2.console.aws.amazon.com/cloudwatch/home?region=ap-northeast-2#dashboards:name=ontology-mfg-dev-demo-health
 - API: https://mfg-ontology.whchoi.net/api/{search,chat,insights,...}
 

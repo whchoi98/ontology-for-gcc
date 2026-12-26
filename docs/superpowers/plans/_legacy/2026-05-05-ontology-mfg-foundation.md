@@ -95,7 +95,7 @@ See `docs/superpowers/specs/2026-05-05-ontology-mfg-hitech-design.md` for the de
 ```markdown
 # CLAUDE.md
 Project memory for Claude Code. mfg PoC demo mirroring `ontology-for-retail`.
-Custom domain: `https://mfg-ontology.whchoi.net`. Demo users: `admin@whchoi.net` / `demo@whchoi.net` (PW `!234Qwer`).
+Custom domain: `https://mfg-ontology.whchoi.net`. Demo users: `admin@whchoi.net` / `demo@whchoi.net` (PW `<DEMO_PASSWORD>`).
 22 ontology classes, 12 scenarios A–L, 5 personas (Buyer/Engineer/Quality/SCM/Plant).
 ```
 
@@ -4413,7 +4413,7 @@ export class EdgeStack extends Stack {
       username: demoUser.ref, groupName: 'buyer',
     });
 
-    // Custom resource — set permanent password `!234Qwer` (admin-set, suppress reset)
+    // Custom resource — set permanent password `<DEMO_PASSWORD>` (admin-set, suppress reset)
     const setPwRole = new iam.Role(this, 'SetPwRole', {
       assumedBy: new iam.ServicePrincipal('lambda.amazonaws.com'),
     });
@@ -4429,7 +4429,7 @@ export class EdgeStack extends Stack {
         parameters: {
           UserPoolId: this.userPool.userPoolId,
           Username: 'admin@whchoi.net',
-          Password: '!234Qwer',
+          Password: '<DEMO_PASSWORD>',
           Permanent: true,
         },
         physicalResourceId: cr.PhysicalResourceId.of('admin-pw'),
@@ -4444,7 +4444,7 @@ export class EdgeStack extends Stack {
         parameters: {
           UserPoolId: this.userPool.userPoolId,
           Username: 'demo@whchoi.net',
-          Password: '!234Qwer',
+          Password: '<DEMO_PASSWORD>',
           Permanent: true,
         },
         physicalResourceId: cr.PhysicalResourceId.of('demo-pw'),

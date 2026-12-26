@@ -13,7 +13,7 @@
 - [ ] `cd web && npx tsc --noEmit` exit 0
 - [ ] `python -m compileall -q api data scripts` exit 0
 - [ ] `bash tests/run-all.sh` 62/62 assertions
-- [ ] AWS account `061525506239` 의 ECR push 권한 (whchoi98 IAM user 또는 SSO)
+- [ ] 배포 대상 AWS account (`aws sts get-caller-identity`) 의 ECR push 권한 (whchoi98 IAM user 또는 SSO)
 - [ ] Docker daemon reachable (`docker info`)
 - [ ] `git status` clean (또는 의도된 uncommitted only)
 
@@ -29,14 +29,15 @@ TAG=v1.0.XX
 ### 2. API 이미지 빌드 + 푸시 (변경 있을 때만)
 
 ```bash
-ECR_API=061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+ECR_API=$ACCOUNT.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
 
 docker build --platform linux/arm64 -f api/Dockerfile \
   -t $ECR_API:$TAG -t $ECR_API:latest .
 
 aws ecr get-login-password --region ap-northeast-2 \
   | docker login --username AWS \
-                 --password-stdin 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com
+                 --password-stdin $ACCOUNT.dkr.ecr.ap-northeast-2.amazonaws.com
 
 docker push $ECR_API:$TAG
 docker push $ECR_API:latest
@@ -45,7 +46,8 @@ docker push $ECR_API:latest
 ### 3. Web 이미지 빌드 + 푸시 (변경 있을 때만)
 
 ```bash
-ECR_WEB=061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+ECR_WEB=$ACCOUNT.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web
 
 docker build --platform linux/arm64 -f web/Dockerfile \
   --build-arg NEXT_PUBLIC_APP_VERSION=$TAG \
@@ -132,8 +134,9 @@ aws logs get-log-events --log-group-name "$LG" --log-stream-name "$STREAM" \
 ### 6c. ALB target health
 
 ```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 aws elbv2 describe-target-health \
-  --target-group-arn arn:aws:elasticloadbalancing:ap-northeast-2:061525506239:targetgroup/ontolo-AlbHt-UIA5ED7AZXG8/8eaf3e2654d37aeb \
+  --target-group-arn arn:aws:elasticloadbalancing:ap-northeast-2:$ACCOUNT:targetgroup/ontolo-AlbHt-UIA5ED7AZXG8/8eaf3e2654d37aeb \
   --region ap-northeast-2 \
   --query 'TargetHealthDescriptions[].{target:Target.Id,state:TargetHealth.State}' \
   --output table
@@ -164,7 +167,7 @@ aws ecr describe-images --repository-name ontology-gcc-dev-api --region ap-north
 
 # 예: v1.0.60 으로 롤백
 PREV=v1.0.60
-ECR_API=061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
+ECR_API=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
 docker pull $ECR_API:$PREV
 docker tag $ECR_API:$PREV $ECR_API:latest
 docker push $ECR_API:latest

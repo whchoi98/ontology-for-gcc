@@ -7,17 +7,27 @@ Bulk Loader but works on Pydantic-emitted NDJSON without re-shaping.
 Env:
   NEPTUNE_ENDPOINT  ontology-gcc-dev-neptune.cluster-...neptune.amazonaws.com
   AWS_REGION        ap-northeast-2
-  SYNTHETIC_DATA_BUCKET  ontology-gcc-dev-synthetic-data-061525506239
+  SYNTHETIC_DATA_BUCKET  ontology-gcc-dev-synthetic-data-<account id> (default: account id from STS)
 """
 from __future__ import annotations
-import json, os, sys, time
+import functools, json, os, sys, time
 from dataclasses import dataclass, field
 from typing import Optional, Callable
 import boto3, requests
 
 NEPTUNE_ENDPOINT = os.environ.get('NEPTUNE_ENDPOINT', '')
-S3_BUCKET = os.environ.get('SYNTHETIC_DATA_BUCKET', 'ontology-gcc-dev-synthetic-data-061525506239')
 REGION = os.environ.get('AWS_REGION', 'ap-northeast-2')
+
+
+@functools.lru_cache(maxsize=1)
+def synthetic_bucket() -> str:
+    """SYNTHETIC_DATA_BUCKET, or the name the data stack gives the bucket in the current account."""
+    name = os.environ.get('SYNTHETIC_DATA_BUCKET')
+    if name:
+        return name
+    account = boto3.client('sts', region_name=REGION).get_caller_identity()['Account']
+    return f'ontology-gcc-dev-synthetic-data-{account}'
+
 
 # Map S3 prefix → (Label, primary-key field)
 # pk_field MUST match the actual field in NDJSON / Pydantic schema. Mismatch → 0 rows merged.
@@ -152,17 +162,17 @@ def load_label(s3, prefix: str, label: str, pk_field: str, batch_size: int = 500
     total = 0
     paginator = s3.get_paginator('list_objects_v2')
     keys = []
-    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=prefix):
+    for page in paginator.paginate(Bucket=synthetic_bucket(), Prefix=prefix):
         for o in page.get('Contents', []) or []:
             if o['Key'].endswith('.ndjson'):
                 keys.append(o['Key'])
     if not keys:
-        print(f'  [{label}] no NDJSON under s3://{S3_BUCKET}/{prefix}')
+        print(f'  [{label}] no NDJSON under s3://{synthetic_bucket()}/{prefix}')
         return 0
 
     batch: list[dict] = []
     for key in keys:
-        body = s3.get_object(Bucket=S3_BUCKET, Key=key)['Body'].read().decode('utf-8')
+        body = s3.get_object(Bucket=synthetic_bucket(), Key=key)['Body'].read().decode('utf-8')
         for line in body.splitlines():
             if not line.strip():
                 continue
@@ -518,12 +528,12 @@ def load_edge(spec: EdgeSpec, *, batch_size: int = 200, limit: Optional[int] = N
     s3 = boto3.client('s3')
     paginator = s3.get_paginator('list_objects_v2')
     keys = []
-    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=spec.ndjson_prefix):
+    for page in paginator.paginate(Bucket=synthetic_bucket(), Prefix=spec.ndjson_prefix):
         for o in page.get('Contents', []) or []:
             if o['Key'].endswith('.ndjson'):
                 keys.append(o['Key'])
     if not keys:
-        print(f'  [{spec.edge_type}] no NDJSON under s3://{S3_BUCKET}/{spec.ndjson_prefix}', flush=True)
+        print(f'  [{spec.edge_type}] no NDJSON under s3://{synthetic_bucket()}/{spec.ndjson_prefix}', flush=True)
         return 0
 
     t_start = time.time()
@@ -532,7 +542,7 @@ def load_edge(spec: EdgeSpec, *, batch_size: int = 200, limit: Optional[int] = N
     batch: list[dict] = []
     errors = 0
     for key in keys:
-        body = s3.get_object(Bucket=S3_BUCKET, Key=key)['Body'].read().decode('utf-8')
+        body = s3.get_object(Bucket=synthetic_bucket(), Key=key)['Body'].read().decode('utf-8')
         for line in body.splitlines():
             if not line.strip():
                 continue

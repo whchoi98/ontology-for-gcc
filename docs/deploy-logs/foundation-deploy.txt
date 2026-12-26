@@ -1,7 +1,7 @@
 ONTOLOGY-GCC FOUNDATION DEPLOY LOG
 ================================================================================
 Date      : 2026-05-05
-Account   : 061525506239
+Account   : 123456789012
 Regions   : ap-northeast-2 (primary), us-east-1 (edge)
 Deployer  : Claude Code (Task 36 / Plan 1)
 VPC       : vpc-0dfa5610180dfa628 (retail, 10.100.0.0/16)
@@ -13,7 +13,7 @@ STACK DEPLOY SUMMARY
 ================================================================================
 
 1. ontology-gcc-dev-network  (ap-northeast-2)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:ap-northeast-2:061525506239:stack/ontology-gcc-dev-network/67019a40-485e-11f1-86e5-02583de391fb
+   ARN: arn:aws:cloudformation:ap-northeast-2:123456789012:stack/ontology-gcc-dev-network/67019a40-485e-11f1-86e5-02583de391fb
    Outputs:
      MfgAlbSgId     = sg-048915a9291970f71
      MfgApiSgId     = sg-0fd62a078673349b5
@@ -22,41 +22,41 @@ STACK DEPLOY SUMMARY
      MfgNeptuneSgId = sg-0e8f16f83ff4f6b28
 
 2. ontology-gcc-dev-data  (ap-northeast-2)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:ap-northeast-2:061525506239:stack/ontology-gcc-dev-data/e0472d10-485f-11f1-90af-027e801d01e1
+   ARN: arn:aws:cloudformation:ap-northeast-2:123456789012:stack/ontology-gcc-dev-data/e0472d10-485f-11f1-90af-027e801d01e1
    Outputs:
      NeptuneEndpoint      = ontology-gcc-dev-neptune.cluster-cd4nhqgutps9.ap-northeast-2.neptune.amazonaws.com
-     AuroraSecretArn      = arn:aws:secretsmanager:ap-northeast-2:061525506239:secret:ontology-gcc-dev-aurora-master-31d4d9
+     AuroraSecretArn      = arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ontology-gcc-dev-aurora-master-31d4d9
      OsCollectionEndpoint = https://klhxy9avzighd1u2ugth.ap-northeast-2.aoss.amazonaws.com
-     OsCollectionArn      = arn:aws:aoss:ap-northeast-2:061525506239:collection/klhxy9avzighd1u2ugth
+     OsCollectionArn      = arn:aws:aoss:ap-northeast-2:123456789012:collection/klhxy9avzighd1u2ugth
      RawDocsBucketName    = ontology-gcc-dev-raw-docs
      UploadsBucketName    = ontology-gcc-dev-uploads
 
 3. ontology-gcc-dev-ai  (ap-northeast-2)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:ap-northeast-2:061525506239:stack/ontology-gcc-dev-ai/[see console]
+   ARN: arn:aws:cloudformation:ap-northeast-2:123456789012:stack/ontology-gcc-dev-ai/[see console]
    Outputs:
      GuardrailId  = 356xcbgyqcpq
-     KbRoleArn    = arn:aws:iam::061525506239:role/ontology-gcc-dev-bedrock-kb-role
+     KbRoleArn    = arn:aws:iam::123456789012:role/ontology-gcc-dev-bedrock-kb-role
    NOTE: KnowledgeBase deferred to post-deploy (requires AOSS vector index pre-creation).
          Post-deploy steps:
            1. Create AOSS vector index 'mfg-kb' in collection klhxy9avzighd1u2ugth
            2. aws bedrock-agent create-knowledge-base \
                 --name ontology-gcc-dev-kb \
-                --role-arn arn:aws:iam::061525506239:role/ontology-gcc-dev-bedrock-kb-role \
+                --role-arn arn:aws:iam::123456789012:role/ontology-gcc-dev-bedrock-kb-role \
                 --knowledge-base-configuration '{"type":"VECTOR","vectorKnowledgeBaseConfiguration":{"embeddingModelArn":"arn:aws:bedrock:ap-northeast-2::foundation-model/amazon.titan-embed-text-v1"}}' \
-                --storage-configuration '{"type":"OPENSEARCH_SERVERLESS","opensearchServerlessConfiguration":{"collectionArn":"arn:aws:aoss:ap-northeast-2:061525506239:collection/klhxy9avzighd1u2ugth","vectorIndexName":"mfg-kb","fieldMapping":{"vectorField":"embedding","textField":"text","metadataField":"metadata"}}}'
+                --storage-configuration '{"type":"OPENSEARCH_SERVERLESS","opensearchServerlessConfiguration":{"collectionArn":"arn:aws:aoss:ap-northeast-2:123456789012:collection/klhxy9avzighd1u2ugth","vectorIndexName":"mfg-kb","fieldMapping":{"vectorField":"embedding","textField":"text","metadataField":"metadata"}}}'
 
 4. ontology-gcc-dev-compute  (ap-northeast-2)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:ap-northeast-2:061525506239:stack/ontology-gcc-dev-compute/167f5030-4872-11f1-a3e1-02e0337bb819
+   ARN: arn:aws:cloudformation:ap-northeast-2:123456789012:stack/ontology-gcc-dev-compute/167f5030-4872-11f1-a3e1-02e0337bb819
    Outputs:
      AlbDnsName  = ontology-gcc-dev-alb-420189527.ap-northeast-2.elb.amazonaws.com
-     WebRepoUri  = 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web
-     ApiRepoUri  = 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
+     WebRepoUri  = 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web
+     ApiRepoUri  = 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api
      ClusterName = ontology-gcc-dev-cluster
    NOTE: ECS services deployed with desiredCount=0 (no images in ECR yet).
          Plan 2 (image build) will push images and update services to desiredCount=2.
 
 5. ontology-gcc-dev-edge  (us-east-1)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:us-east-1:061525506239:stack/ontology-gcc-dev-edge/dac0f140-4874-11f1-ba79-0afffb7187cf
+   ARN: arn:aws:cloudformation:us-east-1:123456789012:stack/ontology-gcc-dev-edge/dac0f140-4874-11f1-ba79-0afffb7187cf
    Outputs:
      CloudFrontDomainName = d2talte8jtmza3.cloudfront.net
      UserPoolId           = us-east-1_zQZZJRYer
@@ -66,7 +66,7 @@ STACK DEPLOY SUMMARY
    Cognito domain: ontology-gcc-dev.auth.us-east-1.amazoncognito.com
 
 6. ontology-gcc-dev-observability  (ap-northeast-2)  CREATE_COMPLETE
-   ARN: arn:aws:cloudformation:ap-northeast-2:061525506239:stack/ontology-gcc-dev-observability/66544bd0-4875-11f1-a808-062b41a27251
+   ARN: arn:aws:cloudformation:ap-northeast-2:123456789012:stack/ontology-gcc-dev-observability/66544bd0-4875-11f1-a808-062b41a27251
    Outputs:
      DashboardName = ontology-gcc-dev-demo-health
 
@@ -137,8 +137,8 @@ B) Create Bedrock Knowledge Base (after vector index exists):
    See KB creation command in stack 3 notes above.
 
 C) Push Docker images to ECR (Plan 2):
-   web: 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:latest
-   api: 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api:latest
+   web: 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:latest
+   api: 123456789012.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-api:latest
    After push: update ECS services to desiredCount=2.
 
 D) Add custom domain to CloudFront (requires Route53 delegation to whchoi.net):

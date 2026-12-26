@@ -48,9 +48,10 @@ web/
 ## 빌드 / 배포
 
 ```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 docker build --platform linux/arm64 -f web/Dockerfile \
   --build-arg NEXT_PUBLIC_APP_VERSION=$TAG \
-  -t 061525506239.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:$TAG .
+  -t $ACCOUNT.dkr.ecr.ap-northeast-2.amazonaws.com/ontology-gcc-dev-web:$TAG .
 ```
 
 ARM64 빌드 필수. ECS 서비스 `ontology-gcc-dev-web` 가 `:latest` + SHA 태그 사용.

@@ -24,7 +24,7 @@ if (props.domainName) {
   cert = acm.Certificate.fromCertificateArn(
     this,
     'Cert',
-    'arn:aws:acm:us-east-1:061525506239:certificate/7d53182a-2a2a-4225-a319-4f94030561b7',
+    `arn:aws:acm:us-east-1:${this.account}:certificate/7d53182a-2a2a-4225-a319-4f94030561b7`,
   );
 }
 ```

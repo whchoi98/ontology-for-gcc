@@ -34,7 +34,7 @@ retail의 network 스택 이름은 `CcOnBedrock-Network` (NOT `OntologyRetailNet
 
 ## Reference Values (as of 2026-05-08)
 
-- AWS Account: `061525506239`
+- AWS Account: `123456789012`
 - Region: `ap-northeast-2`
 - VPC ID: `vpc-0dfa5610180dfa628`
 - AZs: `ap-northeast-2a`, `ap-northeast-2b`

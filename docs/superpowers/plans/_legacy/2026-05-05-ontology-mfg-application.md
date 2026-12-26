@@ -10,10 +10,10 @@
 
 **Spec reference:** `docs/superpowers/specs/2026-05-05-ontology-mfg-hitech-design.md` (§ 4 Demo Flow, § 6 Component Catalog, § 7 Data Flows, § 9 Project Layout, § 10 Security).
 
-**Live Plan 1 endpoints (Account `061525506239`, ap-northeast-2):**
+**Live Plan 1 endpoints (Account `123456789012`, ap-northeast-2):**
 - Neptune: `ontology-mfg-dev-neptune.cluster-cd4nhqgutps9.ap-northeast-2.neptune.amazonaws.com:8182`
 - OpenSearch: `klhxy9avzighd1u2ugth.ap-northeast-2.aoss.amazonaws.com`
-- Aurora secret: `arn:aws:secretsmanager:ap-northeast-2:061525506239:secret:ontology-mfg-dev-aurora-master-31d4d9`
+- Aurora secret: `arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ontology-mfg-dev-aurora-master-31d4d9`
 - Bedrock Guardrail: `356xcbgyqcpq`
 - CloudFront: `d2talte8jtmza3.cloudfront.net`
 - Cognito User Pool: `us-east-1_zQZZJRYer`
@@ -1405,7 +1405,7 @@ test('loader ECR + Task Definition created', () => {
 - [ ] **Step 4: Build + push image to ECR**
 
 ```bash
-ACCOUNT=061525506239
+ACCOUNT=123456789012
 REGION=ap-northeast-2
 LOADER_REPO=$(aws ecr describe-repositories --repository-names ontology-mfg-dev-loader --region $REGION --query 'repositories[0].repositoryUri' --output text)
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin "${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
@@ -2200,7 +2200,7 @@ git commit -m "test(api): verify all 12 scenario routes registered (A-L)"
 - [ ] **Step 1: Build + push**
 
 ```bash
-ACCOUNT=061525506239
+ACCOUNT=123456789012
 REGION=ap-northeast-2
 API_REPO=$(aws ecr describe-repositories --repository-names ontology-mfg-dev-api --region $REGION --query 'repositories[0].repositoryUri' --output text)
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin "${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"
@@ -2909,7 +2909,7 @@ git commit -m "feat(web): add 13 persona-scoped scenario pages (D-L)"
 - [ ] **Step 1: Build + push**
 
 ```bash
-ACCOUNT=061525506239
+ACCOUNT=123456789012
 REGION=ap-northeast-2
 WEB_REPO=$(aws ecr describe-repositories --repository-names ontology-mfg-dev-web --region $REGION --query 'repositories[0].repositoryUri' --output text)
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin "${ACCOUNT}.dkr.ecr.${REGION}.amazonaws.com"

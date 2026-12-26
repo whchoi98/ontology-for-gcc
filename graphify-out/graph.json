@@ -21397,13 +21397,13 @@
       "norm_label": "code:typescript (test('loader ecr + task definition created', () => {)"
     },
     {
-      "label": "code:bash (ACCOUNT=061525506239)",
+      "label": "code:bash (ACCOUNT=123456789012)",
       "file_type": "document",
       "source_file": "docs/superpowers/plans/2026-05-05-ontology-mfg-application.md",
       "source_location": "L1407",
       "id": "plans_2026_05_05_ontology_mfg_application_codeblock_49",
       "community": 96,
-      "norm_label": "code:bash (account=061525506239)"
+      "norm_label": "code:bash (account=123456789012)"
     },
     {
       "label": "code:bash (cd infra-cdk)",
@@ -21721,13 +21721,13 @@
       "norm_label": "task 18: api docker build + ecr push + ecs service update"
     },
     {
-      "label": "code:bash (ACCOUNT=061525506239)",
+      "label": "code:bash (ACCOUNT=123456789012)",
       "file_type": "document",
       "source_file": "docs/superpowers/plans/2026-05-05-ontology-mfg-application.md",
       "source_location": "L2202",
       "id": "plans_2026_05_05_ontology_mfg_application_codeblock_79",
       "community": 186,
-      "norm_label": "code:bash (account=061525506239)"
+      "norm_label": "code:bash (account=123456789012)"
     },
     {
       "label": "code:bash (cd infra-cdk)",
@@ -22081,13 +22081,13 @@
       "norm_label": "task 26: web docker build + ecr push + ecs service update"
     },
     {
-      "label": "code:bash (ACCOUNT=061525506239)",
+      "label": "code:bash (ACCOUNT=123456789012)",
       "file_type": "document",
       "source_file": "docs/superpowers/plans/2026-05-05-ontology-mfg-application.md",
       "source_location": "L2911",
       "id": "plans_2026_05_05_ontology_mfg_application_codeblock_110",
       "community": 273,
-      "norm_label": "code:bash (account=061525506239)"
+      "norm_label": "code:bash (account=123456789012)"
     },
     {
       "label": "code:bash (ALB=$(aws cloudformation describe-stacks --stack-name ontolo)",

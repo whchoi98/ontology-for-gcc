@@ -28,6 +28,17 @@ def _safe(fn, default=None):
         return default
 
 
+def _bucket_name(env: str, suffix: str) -> str | None:
+    """ComputeStack이 주입한 버킷 이름. 환경 변수가 없으면 (로컬 실행) data-stack의
+    이름 규칙과 STS의 계정 ID로 조립한다.
+    """
+    name = os.environ.get(env)
+    if name:
+        return name
+    account = _safe(lambda: session().client('sts').get_caller_identity()['Account'])
+    return f'ontology-gcc-dev-{suffix}-{account}' if account else None
+
+
 def _neptune_status() -> dict:
     s = session()
     cluster_id = 'ontology-gcc-dev-neptune'
@@ -175,9 +186,9 @@ def _cloudfront_status() -> dict:
 def _s3_status() -> dict:
     s = session()
     buckets = [
-        ('ontology-gcc-dev-raw-docs-061525506239', 'raw_docs'),
-        ('ontology-gcc-dev-uploads-061525506239', 'uploads'),
-        ('ontology-gcc-dev-synthetic-data-061525506239', 'synthetic'),
+        (_bucket_name('RAW_DOCS_BUCKET', 'raw-docs'), 'raw_docs'),
+        (_bucket_name('UPLOADS_BUCKET', 'uploads'), 'uploads'),
+        (_bucket_name('SYNTHETIC_DATA_BUCKET', 'synthetic-data'), 'synthetic'),
     ]
 
     def per_bucket(name: str):

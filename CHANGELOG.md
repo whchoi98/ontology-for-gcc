@@ -44,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added — first PoC release
 
 **Infrastructure**
-- 6-stack CDK (network imports retail VPC; data/ai/compute/edge/observability are GCC-only) deployed in account 061525506239.
+- 6-stack CDK (network imports retail VPC; data/ai/compute/edge/observability are GCC-only) deployed in account 123456789012.
 - ECR images (api + web ARM64) on ECS Fargate Graviton, 2/2 each.
 - Lambda@Edge Cognito JWT verification (RS256 + 10-min JWKS TTL cache, Plan 5 Task 5.5.1).
 - Custom domain runbook `docs/runbooks/02-add-custom-domain.md` with safe Cognito callback merge + rollback procedure.
@@ -94,7 +94,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Design spec: `docs/superpowers/specs/2026-05-08-ontology-gcc-design.md` (14 scenarios A-N, 25 classes, 5 부서 페르소나).
 - 5 implementation plans: `docs/superpowers/plans/2026-05-08-plan{1..5}-*.md`.
 - Phase 0 Bootstrap (Plan 1 Tasks 0.1~0.8): mfg directory copy, mfg→gcc identifier rename, CI workflow, harness-eval baseline, .claude harness, CLAUDE.md (~280 line), bilingual README, SECURITY/.env/.editorconfig/.mcp.json/requirements-dev.
-- Phase 1 Infrastructure deploy complete: 6-stack CDK live in account 061525506239 (network imports retail VPC).
+- Phase 1 Infrastructure deploy complete: 6-stack CDK live in account 123456789012 (network imports retail VPC).
 - ECR images pushed (api + web ARM64); ECS services running 2/2 each.
 - Cognito users provisioned (admin@whchoi.net, demo@whchoi.net / `<DEMO_PASSWORD>`).
 - CloudFront `https://d2vtgoziwcvh15.cloudfront.net/` returns 200/307 (Phase 1 acceptance: empty home reachable).
@@ -104,7 +104,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Phase 1 (Infrastructure) — 6-stack CDK with retail VPC import — complete.
 
 ### Phase 2 Data Pipeline ✅ (2026-05-09)
-- raw_data 11 files uploaded to s3://ontology-gcc-dev-raw-docs-061525506239/raw_data/.
+- raw_data 11 files uploaded to s3://ontology-gcc-dev-raw-docs-123456789012/raw_data/.
 - api Docker image rebuilt + pushed (Plan 2 code: data/external, data/loader, data/load, api/services/cohort, /api/objects 25-class).
 - Bulk Loader fallback (data/loader/cypher_bulk.py) — openCypher UNWIND MERGE batches via SigV4 — used when CSV format doesn't fit.
 - ECS one-shot task ran loader: **869,648 nodes merged** to Neptune.

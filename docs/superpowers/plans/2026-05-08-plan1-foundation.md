@@ -395,7 +395,7 @@ sed -i 's|`https://retail-ontology|`https://gcc-ontology|g' CLAUDE.md
 
 `ontology-gcc` is a 30–60 minute proof-of-concept demo for a GS Caltex (GSC) M&M본부 customer ontology that powers twelve wow scenarios on AWS Bedrock + AgentCore + Neptune. It is a multi-runtime monorepo: Python FastAPI backend, Next.js 14 frontend, AWS CDK infrastructure, and a synthetic-data loader that doubles as a one-shot ECS task.
 
-Custom domain (manual post-deploy): `https://gcc-ontology.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Demo users: `admin@whchoi.net` / `demo@whchoi.net` (PW `!234Qwer`).
+Custom domain (manual post-deploy): `https://gcc-ontology.whchoi.net` (CloudFront + Lambda@Edge cookie auth → Cognito). Demo users: `admin@whchoi.net` / `demo@whchoi.net` (PW `<DEMO_PASSWORD>`).
 
 The five-department spine (마케팅 / 고객전략 / 데이터·AI / CRM·회원사업 / 리테일영업) drives every demo path. Scenarios A–L plus the knowledge-graph object explorer (22 classes) must remain coherent for the same persona context.
 
@@ -2247,7 +2247,7 @@ git commit -m "chore(infra): restore desiredCount=2 after first image push"
 #!/usr/bin/env bash
 set -euo pipefail
 USER_POOL_ID="${1:?usage: $0 <user-pool-id>}"
-PASSWORD="${2:-!234Qwer}"
+PASSWORD="${2:-<DEMO_PASSWORD>}"
 for email in admin@whchoi.net demo@whchoi.net; do
   aws cognito-idp admin-create-user --user-pool-id "$USER_POOL_ID" \
     --username "$email" \

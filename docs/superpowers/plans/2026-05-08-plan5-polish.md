@@ -1211,7 +1211,7 @@ git commit -m "feat(harness): nightly eval + README 배지 자동 갱신"
 - 한국어: 동일 내용 14개로 갱신
 - env 표: WeatherObservation·CampaignSms·CampaignAggregation·Customer 15 attrs 추가
 - Project Structure: data/{real,synthetic,external} 3-tier 반영
-- 데모 사용자: admin@whchoi.net / demo@whchoi.net / `!234Qwer`
+- 데모 사용자: admin@whchoi.net / demo@whchoi.net / `<DEMO_PASSWORD>`
 
 - [ ] **Step 2: SECURITY.md polish — Plan 1~5 보안 결정 종합**
 

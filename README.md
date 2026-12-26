@@ -226,7 +226,7 @@ This project is licensed under the MIT License — see the [LICENSE](LICENSE) fi
 
 **데이터 cohort (D14)**: real (deep-history 16 + sales-only 17 + coupon-only 500 + 약관 500), synthetic (lookalike-syn ~50,000 + PM+M 250 + 디젤→premium 250), external (기상청 단기예보 + opinet 가격 시계열). 각 노드에 `data_depth`와 `source ∈ {real, synthetic, external}`를 태깅하여 cohort 필터링과 출처 배지 노출 가능.
 
-**데모 사용자**: `admin@whchoi.net` / `demo@whchoi.net` (비밀번호 `!234Qwer`).
+**데모 사용자**: `admin@whchoi.net` / `demo@whchoi.net` (비밀번호는 저장소에 적지 않는다).
 
 ## 주요 기능
 
